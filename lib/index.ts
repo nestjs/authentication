@@ -37,6 +37,7 @@ export {
   type AuthenticationEmailVerifiedEvent,
   type AuthenticationEvent,
   type AuthenticationMagicLinkRefusedEvent,
+  type AuthenticationPasskeyRefusedEvent,
   type AuthenticationMfaDisabledEvent,
   type AuthenticationMfaEnabledEvent,
   type AuthenticationMfaFailedEvent,
@@ -164,6 +165,7 @@ export { InMemoryMagicLinkStore } from './magic-link/in-memory-magic-link.store.
 
 // Passkeys
 // `PasskeyService` is exported once the module provides it.
+export { PasskeyService } from './passkey/passkey.service.js';
 export { InMemoryPasskeyStore } from './passkey/in-memory-passkey.store.js';
 
 // Password reset and email verification

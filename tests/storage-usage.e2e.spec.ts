@@ -30,6 +30,7 @@ import {
   MfaService,
   OidcAccountResolver,
   OidcService,
+  PasskeyService,
   PasswordResetHandler,
   PasswordResetService,
   SessionCookieProvider,
@@ -47,6 +48,7 @@ import {
 import { base32Decode, hotp, totpStep } from '../lib/mfa/otp.util.js';
 import { authenticationStoreContract } from '../lib/testing/index.js';
 import { MockOidcProvider } from './mock-oidc.js';
+import { Authenticator, ORIGIN, RP_ID } from './support/webauthn-authenticator.js';
 
 @Injectable()
 class Bearer extends JwtBearerProvider<{ id: string }> {
@@ -343,6 +345,22 @@ describe('the production guard and what the features read', () => {
 
           const first = await links.create('u1@example.com');
           expect(await links.consume(tokenOf(magicLinks), browser(first.cookie))).toMatchObject({ session: { userId: 'u1' } });
+        },
+      },
+      {
+        feature: 'passkey',
+        options: () => ({
+          options: { passkey: { rpId: RP_ID, rpName: 'App', origins: [ORIGIN], bindToBrowser: false } },
+        }),
+        contracts: ['sessions', 'passkeys'],
+        flows: async (app) => {
+          const passkeys = app.get(PasskeyService);
+          const authenticator = new Authenticator('ES256');
+          const registration = await passkeys.registrationOptions({ id: 'u1', name: 'u1' });
+          await passkeys.verifyRegistration('u1', authenticator.register(registration.challenge));
+
+          const { challenge } = await passkeys.authenticationOptions();
+          expect(await passkeys.authenticate(authenticator.assert(challenge, null))).toMatchObject({ session: { userId: 'u1' } });
         },
       },
       {

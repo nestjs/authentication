@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
 import { createHash } from 'node:crypto';
 import { AUTHENTICATION_MODULE_OPTIONS } from '../authentication.constants.js';
 import { PasskeyError } from '../errors/passkey.error.js';
@@ -13,12 +14,29 @@ import type {
   PasskeyOptions,
   PasskeyRegistrationOptions,
   PasskeyRegistrationResponse,
+  PasskeyRequest,
   PasskeyUser,
 } from '../interfaces/passkey.interface.js';
+import { AuthenticationScope } from '../context/authentication-scope.service.js';
+import { AuthenticationEvents } from '../events/authentication-events.service.js';
+import type { IssuedSession } from '../interfaces/session.interface.js';
+import { SignInService } from '../session/sign-in.service.js';
+import {
+  defaultCookieName,
+  readCookie,
+  serializeCookie,
+} from '../session/cookies.util.js';
 import { AuthenticationStorage } from '../storage/authentication.storage.js';
+import { firstHeader } from '../utils/auth-state.util.js';
+import {
+  PENDING_TRANSACTIONS,
+  readPending,
+  writePending,
+  type PendingTransaction,
+} from '../utils/transaction-cookie.util.js';
 import { randomToken, safeEqual, sha256 } from '../utils/crypto.util.js';
 import { durationOr, hasExpired } from '../utils/duration.util.js';
-import { requireUrlOption } from '../utils/options.util.js';
+import { requireOption, requireUrlOption } from '../utils/options.util.js';
 import {
   COSE_ALGORITHMS,
   FLAG_BE,
@@ -45,27 +63,52 @@ const MAX_CREDENTIAL_ID = 1_023;
  * Manager) report 0 forever, and a counter that stays 0 is accepted.
  *
  * Registering needs a signed-in user: the caller passes the user it
- * authenticated. `verifyAuthentication()` proves who holds a passkey; the
- * caller then signs that user in.
+ * authenticated. `verifyAuthentication()` proves who holds a passkey, for a
+ * step-up check that starts no session; `authenticate()` signs that user in.
+ *
+ * Authentication challenges are bound to the browser that asked for them,
+ * like magic links and OIDC logins: `authenticationOptions()` sets an
+ * `HttpOnly`, `SameSite=Lax` cookie, `__Host-passkey_tx`, with a secret the
+ * challenge is stored under (so a store needs no field for it), and an
+ * assertion without that cookie is refused before the challenge is
+ * consumed. See `passkey.bindToBrowser`.
  */
 @Injectable()
 export class PasskeyService {
   private readonly options?: PasskeyOptions;
   private readonly ttl: number;
   private readonly userVerification: 'required' | 'preferred' | 'discouraged';
+  private readonly bindToBrowser: boolean;
+  private readonly txCookieName: string;
 
   constructor(
     private readonly storage: AuthenticationStorage,
     @Optional()
     @Inject(AUTHENTICATION_MODULE_OPTIONS)
     options?: { passkey?: PasskeyOptions },
+    @Optional() private readonly signIn?: SignInService,
+    private readonly scope: AuthenticationScope = new AuthenticationScope(),
+    @Optional() private readonly adapterHost?: HttpAdapterHost,
+    private readonly events: AuthenticationEvents = new AuthenticationEvents(),
   ) {
     this.options = options?.passkey;
     if (this.options) {
       const { rpId, rpName, origins } = this.options;
-      if (!rpId || !rpName || !Array.isArray(origins) || origins.length === 0) {
-        throw new TypeError(
-          'passkey: `rpId`, `rpName` and a non-empty `origins` are required',
+      requireOption(
+        rpId,
+        'passkey.rpId',
+        "the site's domain, e.g. example.com",
+      );
+      requireOption(
+        rpName,
+        'passkey.rpName',
+        'the name the authenticator shows',
+      );
+      if (!Array.isArray(origins) || origins.length === 0) {
+        requireOption(
+          undefined,
+          'passkey.origins',
+          'the origins that may sign in, e.g. [https://app.example.com]',
         );
       }
       for (const origin of origins) {
@@ -83,6 +126,8 @@ export class PasskeyService {
     }
     this.ttl = durationOr(this.options?.timeout, '5m');
     this.userVerification = this.options?.userVerification ?? 'preferred';
+    this.bindToBrowser = this.options?.bindToBrowser !== false;
+    this.txCookieName = defaultCookieName('passkey_tx', this.options?.cookie);
   }
 
   /** The options for `navigator.credentials.create()`; the user's existing passkeys are excluded. */
@@ -211,7 +256,40 @@ export class PasskeyService {
     userId,
   }: { userId?: string } = {}): Promise<PasskeyAuthenticationOptions> {
     const options = this.feature();
-    const challenge = await this.challenge('authentication', userId);
+    let binding: string | undefined;
+    if (this.bindToBrowser) {
+      // The cookie binds the challenge to this browser: another site's page must not get one set here.
+      this.signIn?.refuseCrossOrigin(this.scope.exchange()?.request);
+      if (!this.scope.exchange()?.response) {
+        throw new Error(
+          'PasskeyService: authenticationOptions() sets a transaction cookie on the HTTP response to bind the challenge ' +
+            'to the browser, and there is none here. Call it from an HTTP handler, or set `passkey.bindToBrowser: false`.',
+        );
+      }
+      binding = randomToken();
+    }
+    const challenge = await this.challenge(
+      'authentication',
+      userId,
+      undefined,
+      binding,
+    );
+    if (binding !== undefined) {
+      const before = readPending(
+        this.pendingCookie(this.scope.exchange()?.request),
+      ).filter((pending) => pending.hint !== hintOf(challenge));
+      this.setCookie(
+        this.txCookie(
+          writePending(
+            [{ hint: hintOf(challenge), secret: binding }, ...before].slice(
+              0,
+              PENDING_TRANSACTIONS,
+            ),
+          ),
+          this.ttl / 1000,
+        ),
+      );
+    }
     const allowed =
       userId === undefined
         ? []
@@ -233,19 +311,51 @@ export class PasskeyService {
    * `userVerification: 'preferred'` an assertion without it is accepted, so
    * require it for anything sensitive, or set `'required'`.
    */
-  async verifyAuthentication(response: PasskeyAuthenticationResponse): Promise<{
+  async verifyAuthentication(
+    response: PasskeyAuthenticationResponse,
+    { request }: { request?: PasskeyRequest } = {},
+  ): Promise<{
     userId: string;
     credentialId: string;
     userVerified: boolean;
   } | null> {
     try {
-      return await this.assert(response);
+      return await this.assert(response, request);
     } catch (error) {
       if (error instanceof PasskeyError) {
+        this.events.emit({ type: 'passkey-refused', reason: error.reason });
         return null;
       }
       throw error;
     }
+  }
+
+  /**
+   * Signs in the user whose passkey signed `response`, as
+   * `SignInService.signIn()` does for any first factor: a request from
+   * another origin is refused with a 403, the browser's previous session is
+   * replaced, and a user with a confirmed authenticator gets a pending MFA
+   * session (a user-verified passkey does not skip the second factor).
+   * `null` for anything wrong with the assertion (`passkey-refused` says
+   * what). Outside HTTP, pass the `request` that carries the cookie.
+   */
+  async authenticate(
+    response: PasskeyAuthenticationResponse,
+    { request }: { request?: PasskeyRequest } = {},
+  ): Promise<IssuedSession | null> {
+    this.feature();
+    if (!this.signIn) {
+      throw new Error(
+        'PasskeyService: authenticate() needs SignInService, which the AuthenticationModule provides.',
+      );
+    }
+    // Signing in would refuse this request at the end, after the challenge is spent: refuse it before.
+    this.signIn.refuseCrossOrigin(this.scope.exchange()?.request);
+    const verified = await this.verifyAuthentication(response, { request });
+    if (!verified) {
+      return null;
+    }
+    return this.signIn.signIn(verified.userId, { method: 'passkey' });
   }
 
   /** The user's passkeys, oldest first. */
@@ -258,12 +368,16 @@ export class PasskeyService {
     return this.storage.passkeys.deletePasskey(id, userId);
   }
 
-  private async assert(response: PasskeyAuthenticationResponse) {
+  private async assert(
+    response: PasskeyAuthenticationResponse,
+    request?: PasskeyRequest,
+  ) {
     const options = this.feature();
     const { challenge, clientData } = await this.takeChallenge(
       response,
       'webauthn.get',
       'authentication',
+      request,
     );
 
     const passkey =
@@ -333,6 +447,34 @@ export class PasskeyService {
     };
   }
 
+  private pendingCookie(
+    request: PasskeyRequest | undefined,
+  ): string | undefined {
+    return readCookie(
+      firstHeader(request?.headers, 'cookie'),
+      this.txCookieName,
+    );
+  }
+
+  private txCookie(value: string, maxAge: number): string {
+    return serializeCookie(this.txCookieName, value, {
+      ...this.options?.cookie,
+      sameSite: 'lax',
+      maxAge,
+    });
+  }
+
+  private setCookie(cookie: string) {
+    const response = this.scope.exchange()?.response;
+    if (response) {
+      this.adapterHost?.httpAdapter?.appendHeader(
+        response,
+        'Set-Cookie',
+        cookie,
+      );
+    }
+  }
+
   /** The options; throws when the service is used without `passkey` configured. */
   private feature(): PasskeyOptions {
     if (!this.options) {
@@ -347,11 +489,12 @@ export class PasskeyService {
     type: PasskeyChallengeRecord['type'],
     userId?: string,
     userHandle?: string,
+    binding?: string,
   ): Promise<string> {
     const challenge = randomToken();
     const now = this.now();
     await this.storage.passkeys.savePasskeyChallenge({
-      id: sha256(challenge),
+      id: challengeId(challenge, binding),
       type,
       ...(userId !== undefined && { userId }),
       ...(userHandle !== undefined && { userHandle }),
@@ -371,6 +514,7 @@ export class PasskeyService {
     },
     type: 'webauthn.create' | 'webauthn.get',
     kind: PasskeyChallengeRecord['type'],
+    request?: PasskeyRequest,
   ) {
     let clientData: ClientData;
     try {
@@ -394,9 +538,33 @@ export class PasskeyService {
       throw new PasskeyError('malformed');
     }
 
+    let binding: string | undefined;
+    let pending: PendingTransaction[] = [];
+    let mine: PendingTransaction | undefined;
+    const bound = kind === 'authentication' && this.bindToBrowser;
+    if (bound) {
+      pending = readPending(
+        this.pendingCookie(request ?? this.scope.exchange()?.request),
+      );
+      // The hint names a challenge this browser asked for; the secret, which nothing else carries, is what it is
+      // stored under. Without the cookie entry nothing is looked up or consumed: it was presented, not proved.
+      const hint = hintOf(clientData.challenge);
+      mine = pending.find((candidate) => safeEqual(candidate.hint, hint));
+      if (!mine) {
+        throw new PasskeyError('browser');
+      }
+      binding = mine.secret;
+    }
     const challenge = await this.storage.passkeys.consumePasskeyChallenge(
-      sha256(clientData.challenge),
+      challengeId(clientData.challenge, binding),
     );
+    if (bound) {
+      // This challenge is settled either way: its secret goes, and the cookie with it when it held no other.
+      const rest = writePending(
+        pending.filter((candidate) => candidate !== mine),
+      );
+      this.setCookie(this.txCookie(rest, rest ? this.ttl / 1000 : 0));
+    }
     if (
       !challenge ||
       challenge.type !== kind ||
@@ -484,6 +652,16 @@ interface ClientData {
   challenge?: string;
   origin?: string;
   crossOrigin?: boolean;
+}
+
+/** What the store keys a challenge by: the SHA-256 of it, and of the secret that binds it to a browser when it has one. */
+function challengeId(challenge: string, binding: string | undefined): string {
+  return sha256(binding === undefined ? challenge : `${challenge}.${binding}`);
+}
+
+/** Which challenge a browser's cookie is for: a public hint, computable from the challenge. */
+function hintOf(challenge: string): string {
+  return sha256(`nestjs-authentication passkey hint ${challenge}`).slice(0, 12);
 }
 
 function descriptor(passkey: PasskeyRecord): PasskeyDescriptor {

@@ -50,6 +50,8 @@ export const CONTRACTS_BY_FEATURE = {
   mfa: ['mfa'],
   /** `magicLinkHandler`: pending links, then `SignInService.signIn()`. */
   magicLink: ['sessions', 'magicLinks'],
+  /** `passkey`: the passkeys and the challenges in flight, then `SignInService.signIn()`. */
+  passkey: ['sessions', 'passkeys'],
   /** `oidcAccountResolver`: logins in progress, the session that links an account, then `SignInService.signIn()`. */
   oidc: ['sessions', 'oidcStates'],
   /**

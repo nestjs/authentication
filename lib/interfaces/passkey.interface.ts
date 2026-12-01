@@ -1,3 +1,4 @@
+import type { CookieAttributes } from '../session/cookies.util.js';
 import type { Duration } from './duration.interface.js';
 
 export interface PasskeyOptions {
@@ -11,9 +12,31 @@ export interface PasskeyOptions {
   timeout?: Duration;
   /** Default `'preferred'`. With `'required'` an assertion without user verification is refused. */
   userVerification?: 'required' | 'preferred' | 'discouraged';
+  /**
+   * Whether a sign-in works only in the browser that asked for its options.
+   * Default `true`: `authenticationOptions()` refuses a request from another
+   * origin and sets a transaction cookie, `__Host-passkey_tx`, holding a
+   * secret the challenge is stored under; the assertion is refused
+   * (`'browser'`) without it. That keeps another site's page from starting a
+   * sign-in here, and a challenge from being answered elsewhere. It needs an
+   * HTTP response to set the cookie on: outside HTTP (a WebSocket, a job),
+   * set `false`.
+   */
+  bindToBrowser?: boolean;
+  /**
+   * Attributes of the transaction cookie, `__Host-passkey_tx` (or
+   * `passkey_tx` when they rule the prefix out). `secure` defaults to `true`;
+   * `SameSite` is always `Lax`.
+   */
+  cookie?: CookieAttributes;
   /** Clock in epoch milliseconds, for tests. */
   now?: () => number;
 }
+
+/** The HTTP request that presents an assertion, as Express and Fastify provide it. */
+export type PasskeyRequest = {
+  headers: Record<string, string | string[] | undefined>;
+};
 
 /** The account a passkey is registered to. */
 export interface PasskeyUser {
@@ -81,6 +104,7 @@ export interface PasskeyAuthenticationResponse {
 
 export type PasskeyFailure =
   | 'malformed'
+  | 'browser'
   | 'challenge'
   | 'origin'
   | 'rp-id'

@@ -425,6 +425,16 @@ describe('startup checks', () => {
     );
   });
 
+  it('a passkey option without `rpId`, `rpName` or a usable origin fails at startup, naming the option', async () => {
+    const passkey = { rpId: 'app.test', rpName: 'App', origins: ['https://app.test'] };
+    const forRoot = (override: object) =>
+      start(AuthenticationModule.forRoot({ passkey: { ...passkey, ...override } }));
+    await expect(forRoot({ rpId: undefined })).rejects.toThrow('`passkey.rpId` is required');
+    await expect(forRoot({ rpName: '' })).rejects.toThrow('`passkey.rpName` is required');
+    await expect(forRoot({ origins: [] })).rejects.toThrow('`passkey.origins` is required');
+    await expect(forRoot({ origins: ['app.test'] })).rejects.toThrow('`passkey.origins` must be an absolute http(s) URL');
+  });
+
   it('values that arrive undefined from the environment fail at startup, naming the option', async () => {
     const unset = process.env.AUTH_TEST_UNSET_VARIABLE; // what `process.env.JWT_SECRET!` yields when nobody set it
     const forRoot = (options: AuthenticationModuleOptions) => start(AuthenticationModule.forRoot(options));
