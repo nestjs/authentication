@@ -1,5 +1,5 @@
 // The store's Drizzle tables. drizzle-kit generates the migrations from this file.
-import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
+import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 
@@ -101,6 +101,38 @@ export const oidcLogins = pgTable(
     expiresAt: at('expires_at').notNull(),
   },
   (table) => [index('oidc_logins_expires_at_idx').on(table.expiresAt)],
+);
+
+export const passkeys = pgTable(
+  'passkeys',
+  {
+    // The credential id the authenticator chose, base64url: unique across users.
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    // Random and the same for all of a user's passkeys.
+    userHandle: text('user_handle').notNull(),
+    publicKey: text('public_key').notNull(),
+    algorithm: text('algorithm', { enum: ['ES256', 'RS256', 'EdDSA'] }).notNull(),
+    // An unsigned 32-bit signature counter does not fit an `integer`.
+    counter: bigint('counter', { mode: 'number' }).notNull(),
+    transports: text('transports').array(),
+    createdAt: at('created_at').notNull(),
+    lastUsedAt: at('last_used_at'),
+  },
+  (table) => [index('passkeys_user_id_idx').on(table.userId)],
+);
+
+export const passkeyChallenges = pgTable(
+  'passkey_challenges',
+  {
+    id: text('id').primaryKey(),
+    type: text('type', { enum: ['registration', 'authentication'] }).notNull(),
+    userId: text('user_id'),
+    userHandle: text('user_handle'),
+    createdAt: at('created_at').notNull(),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (table) => [index('passkey_challenges_expires_at_idx').on(table.expiresAt)],
 );
 
 export const emailTokens = pgTable(

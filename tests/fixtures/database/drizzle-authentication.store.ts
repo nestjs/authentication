@@ -9,6 +9,9 @@ import {
   type MfaStore,
   type OidcStateStore,
   type OidcTransaction,
+  type PasskeyChallengeRecord,
+  type PasskeyRecord,
+  type PasskeyStore,
   type RefreshTokenRecord,
   type RefreshTokenStore,
   type SessionRecord,
@@ -25,6 +28,8 @@ import {
   mfaFailures,
   mfaRecoveryCodes,
   oidcLogins,
+  passkeyChallenges,
+  passkeys,
   refreshTokens,
   sessions,
 } from './schema.js';
@@ -37,7 +42,7 @@ import {
  */
 @Injectable()
 export class DrizzleAuthenticationStore
-  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, OidcStateStore, EmailTokenStore
+  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, OidcStateStore, PasskeyStore, EmailTokenStore
 {
   /** Pending links and logins kept per table: anyone can create them. */
   protected readonly maxPending: number = 100_000;
@@ -52,6 +57,7 @@ export class DrizzleAuthenticationStore
       mfa: this,
       magicLinks: this,
       oidcStates: this,
+      passkeys: this,
       emailTokens: this,
     });
   }
@@ -258,6 +264,54 @@ export class DrizzleAuthenticationStore
     return linkUserId && linkSessionId ? { ...login, link: { userId: linkUserId, sessionId: linkSessionId } } : login;
   }
 
+  // Passkeys
+
+  async savePasskeyChallenge(record: PasskeyChallengeRecord): Promise<void> {
+    await this.db.insert(passkeyChallenges).values(record);
+    await this.trim(passkeyChallenges, record.createdAt);
+  }
+
+  async consumePasskeyChallenge(id: string): Promise<PasskeyChallengeRecord | undefined> {
+    // DELETE … RETURNING: of two assertions of the same challenge, one gets the row.
+    const [row] = await this.db.delete(passkeyChallenges).where(eq(passkeyChallenges.id, id)).returning();
+    return row && withoutNulls(row);
+  }
+
+  async savePasskey(record: PasskeyRecord): Promise<void> {
+    // The primary key rejects a credential id that is taken.
+    await this.db.insert(passkeys).values(record);
+  }
+
+  async getPasskey(id: string): Promise<PasskeyRecord | undefined> {
+    const [row] = await this.db.select().from(passkeys).where(eq(passkeys.id, id));
+    return row && passkeyRecord(row);
+  }
+
+  async listUserPasskeys(userId: string): Promise<PasskeyRecord[]> {
+    const rows = await this.db.select().from(passkeys).where(eq(passkeys.userId, userId)).orderBy(passkeys.createdAt);
+    return rows.map(passkeyRecord);
+  }
+
+  async touchPasskey(id: string, counter: number, usedAt: Date): Promise<boolean> {
+    // One conditional write: the counter must go up, or both be 0 (a synced passkey). Of two concurrent
+    // assertions with counters 6 and 5, the lower one finds the row already moved and writes nothing.
+    const written = await this.db
+      .update(passkeys)
+      .set({ counter, lastUsedAt: usedAt })
+      // A new counter of 0 is accepted only over a stored 0 (`counter < 0` is never true, so `<= 0` is `= 0`).
+      .where(and(eq(passkeys.id, id), counter === 0 ? eq(passkeys.counter, 0) : lt(passkeys.counter, counter)))
+      .returning({ id: passkeys.id });
+    return written.length > 0;
+  }
+
+  async deletePasskey(id: string, userId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(passkeys)
+      .where(and(eq(passkeys.id, id), eq(passkeys.userId, userId)))
+      .returning({ id: passkeys.id });
+    return deleted.length > 0;
+  }
+
   // Password reset and email verification links
 
   async saveEmailToken(record: EmailTokenRecord): Promise<void> {
@@ -278,7 +332,10 @@ export class DrizzleAuthenticationStore
   }
 
   /** Deletes what expired, and past `maxPending`, what expires first. */
-  private async trim(table: typeof magicLinks | typeof oidcLogins | typeof emailTokens, now: Date) {
+  private async trim(
+    table: typeof magicLinks | typeof oidcLogins | typeof passkeyChallenges | typeof emailTokens,
+    now: Date,
+  ) {
     await this.db.delete(table).where(lte(table.expiresAt, now));
     const [cutoff] = await this.db
       .select({ expiresAt: table.expiresAt })
@@ -288,6 +345,11 @@ export class DrizzleAuthenticationStore
       .offset(this.maxPending);
     if (cutoff) await this.db.delete(table).where(lte(table.expiresAt, cutoff.expiresAt));
   }
+}
+
+/** A passkey row as the package's record: no NULL columns, and `transports` only when the browser reported some. */
+function passkeyRecord(row: typeof passkeys.$inferSelect): PasskeyRecord {
+  return withoutNulls(row) as PasskeyRecord;
 }
 
 /** A row without its NULL columns: the package's records leave optional fields out. */

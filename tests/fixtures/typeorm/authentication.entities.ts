@@ -130,6 +130,62 @@ export class MagicLinkEntity {
   redirectTo!: string | null;
 }
 
+/** A `bigint` column comes back from the driver as a string: the signature counter is a number. */
+const asNumber = { to: (value: number) => value, from: (value: string | number) => Number(value) };
+
+@Entity('passkeys')
+@Index('passkeys_user_id_idx', ['userId'])
+export class PasskeyEntity {
+  @PrimaryColumn({ type: 'text' })
+  id!: string;
+
+  @Column({ type: 'text', name: 'user_id' })
+  userId!: string;
+
+  @Column({ type: 'text', name: 'user_handle' })
+  userHandle!: string;
+
+  @Column({ type: 'text', name: 'public_key' })
+  publicKey!: string;
+
+  @Column({ type: 'text' })
+  algorithm!: string;
+
+  @Column({ type: 'bigint', transformer: asNumber })
+  counter!: number;
+
+  @Column({ type: 'text', array: true, nullable: true })
+  transports!: string[] | null;
+
+  @Column({ type: 'timestamptz', name: 'created_at' })
+  createdAt!: Date;
+
+  @Column({ type: 'timestamptz', name: 'last_used_at', nullable: true })
+  lastUsedAt!: Date | null;
+}
+
+@Entity('passkey_challenges')
+@Index('passkey_challenges_expires_at_idx', ['expiresAt'])
+export class PasskeyChallengeEntity {
+  @PrimaryColumn({ type: 'text' })
+  id!: string;
+
+  @Column({ type: 'text' })
+  type!: string;
+
+  @Column({ type: 'text', name: 'user_id', nullable: true })
+  userId!: string | null;
+
+  @Column({ type: 'text', name: 'user_handle', nullable: true })
+  userHandle!: string | null;
+
+  @Column({ type: 'timestamptz', name: 'created_at' })
+  createdAt!: Date;
+
+  @Column({ type: 'timestamptz', name: 'expires_at' })
+  expiresAt!: Date;
+}
+
 @Entity('oidc_logins')
 @Index('oidc_logins_expires_at_idx', ['expiresAt'])
 export class OidcLoginEntity {

@@ -104,7 +104,10 @@ async function register(
   authenticator: Authenticator,
 ) {
   const service = app.get(PasskeyService);
-  const options = await service.registrationOptions({ id: userId, name: userId });
+  const options = await service.registrationOptions({
+    id: userId,
+    name: userId,
+  });
   await service.verifyRegistration(
     userId,
     authenticator.register(options.challenge),

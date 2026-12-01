@@ -66,6 +66,7 @@ import {
   type SessionRecord,
 } from '../lib/index.js';
 import { base32Decode, hotp } from '../lib/mfa/otp.util.js';
+import { authenticationStoreContract } from '../lib/testing/index.js';
 import { DrizzleAuthenticationStore } from './fixtures/database/drizzle-authentication.store.js';
 import { dataSourceOptions } from './fixtures/typeorm/data-source.js';
 import { TypeOrmAuthenticationStore } from './fixtures/typeorm/typeorm-authentication.store.js';
@@ -90,6 +91,8 @@ interface Database {
 interface Target {
   name: string;
   postgres?: boolean;
+  /** Whether the server takes parallel connections: PGlite's socket server takes one. */
+  parallel: boolean;
   open(): Promise<Database>;
 }
 
@@ -145,14 +148,16 @@ async function typeOrmOn(url: string, onClose: () => Promise<void> = async () =>
 }
 
 const targets: Target[] = [
-  { name: 'Drizzle on PGlite', open: () => drizzleOn(new PGlite()) },
+  { name: 'Drizzle on PGlite', parallel: true, open: () => drizzleOn(new PGlite()) },
   {
     name: 'Drizzle on PostgreSQL',
     postgres: true,
+    parallel: true,
     open: async () => drizzleOn(new Pool({ connectionString: await postgres!.createDatabase('authentication_drizzle_app'), max: 5 })),
   },
   {
     name: 'TypeORM on PGlite (socket server)',
+    parallel: false,
     open: async () => {
       const db = new PGlite();
       const port = await freePort();
@@ -167,6 +172,7 @@ const targets: Target[] = [
   {
     name: 'TypeORM on PostgreSQL',
     postgres: true,
+    parallel: true,
     open: async () => typeOrmOn(await postgres!.createDatabase('authentication_typeorm_app')),
   },
 ];
@@ -511,9 +517,20 @@ for (const target of targets) {
         const storage = app.get(AuthenticationStorage);
         const store = app.get(database.store);
 
-        expect([storage.sessions, storage.refreshTokens, storage.mfa, storage.magicLinks, storage.oidcStates, storage.emailTokens]).toEqual(
-          Array(6).fill(store),
+        expect([storage.sessions, storage.refreshTokens, storage.mfa, storage.magicLinks, storage.oidcStates, storage.passkeys, storage.emailTokens]).toEqual(
+          Array(7).fill(store),
         );
+      });
+
+      // The contract inserts a duplicate id on purpose, and PGlite's socket server (one shared connection) does not survive the
+      // error: the queries after it fail, in this and the other tests. The other targets take it.
+      it.skipIf(!target.parallel)('passes the passkey contract: one winner for a challenge, and the lower of two counters loses, under concurrency', async () => {
+        const store = app.get(database.store);
+        const cases = authenticationStoreContract(() => ({ passkeys: store }), { contracts: ['passkeys'], concurrent: true });
+        expect(cases.length).toBeGreaterThan(0);
+        for (const contractCase of cases) {
+          await contractCase.run();
+        }
       });
 
       it('keeps sessions as rows under the hash of the cookie, with their metadata, and deletes them on sign-out', async () => {
