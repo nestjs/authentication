@@ -164,7 +164,6 @@ export { MagicLinkService } from './magic-link/magic-link.service.js';
 export { InMemoryMagicLinkStore } from './magic-link/in-memory-magic-link.store.js';
 
 // Passkeys
-// `PasskeyService` is exported once the module provides it.
 export { PasskeyService } from './passkey/passkey.service.js';
 export { InMemoryPasskeyStore } from './passkey/in-memory-passkey.store.js';
 
