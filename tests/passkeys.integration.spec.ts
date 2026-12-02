@@ -15,6 +15,7 @@ import {
   type INestApplication,
 } from '@nestjs/common';
 import request from 'supertest';
+import { base32Decode, hotp } from '../lib/mfa/otp.util.js';
 import { adapters, createApp } from './support/adapters.js';
 import {
   Authenticator,
@@ -26,6 +27,7 @@ import {
   AuthenticationModule,
   AuthenticationRegistry,
   CurrentUser,
+  MfaService,
   PasskeyService,
   Public,
   SessionCookieProvider,
@@ -64,7 +66,7 @@ class PasskeyController {
     if (!issued) {
       throw new UnauthorizedException('Passkey refused');
     }
-    return { userId: issued.session.userId };
+    return { userId: issued.session.userId, mfa: issued.session.mfa };
   }
 }
 
@@ -78,11 +80,12 @@ class MeController {
 
 const user = { id: 'user-1', name: 'ada@example.com' };
 
-function appModule(passkey: Partial<PasskeyOptions> = {}) {
+function appModule(passkey: Partial<PasskeyOptions> = {}, mfa = false) {
   @Module({
     imports: [
       AuthenticationModule.forRoot({
         passkey: { rpId: RP_ID, rpName: 'App', origins: [ORIGIN], ...passkey },
+        ...(mfa && { mfa: { encryption: false } }),
       }),
     ],
     controllers: [PasskeyController, MeController],
@@ -270,6 +273,38 @@ describe.each(adapters.map((a) => a.name))('passkeys (%s)', (adapter) => {
         type: 'passkey-refused',
         reason: 'counter',
       });
+    });
+  });
+
+  describe('with a second factor configured', () => {
+    it('does not skip TOTP: an enrolled user gets a pending session, anyone else a full one', async () => {
+      const app = await createApp(adapter, appModule({}, true));
+      const http = () => request(app.getHttpServer());
+      const signIn = async (userId: string) => {
+        const authenticator = new Authenticator('ES256');
+        await register(app, userId, authenticator);
+        const asked = await http().post('/auth/passkey/options').expect(200);
+        const tx = cookieNamed(asked, '__Host-passkey_tx')!.split(';')[0];
+        const res = await http()
+          .post('/auth/passkey/authenticate')
+          .set('Cookie', tx)
+          .send(authenticator.assert(asked.body.challenge, null))
+          .expect(200);
+        return { body: res.body, sid: cookieNamed(res, '__Host-sid')!.split(';')[0] };
+      };
+
+      const mfa = app.get(MfaService);
+      const { secret } = await mfa.enroll('enrolled', 'enrolled@example.com');
+      await mfa.confirm('enrolled', hotp(base32Decode(secret), Math.floor(Date.now() / 30_000)));
+
+      const enrolled = await signIn('enrolled');
+      expect(enrolled.body).toEqual({ userId: 'enrolled', mfa: 'pending' });
+      await http().get('/me').set('Cookie', enrolled.sid).expect(401);
+
+      const plain = await signIn('not-enrolled');
+      expect(plain.body).toEqual({ userId: 'not-enrolled' });
+      await http().get('/me').set('Cookie', plain.sid).expect(200, { id: 'not-enrolled' });
+      await app.close();
     });
   });
 
