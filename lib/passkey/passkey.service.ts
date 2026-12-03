@@ -26,6 +26,7 @@ import {
   readCookie,
   serializeCookie,
 } from '../session/cookies.util.js';
+import { AuthenticationRegistry } from '../services/authentication-registry.service.js';
 import { AuthenticationStorage } from '../storage/authentication.storage.js';
 import { firstHeader } from '../utils/auth-state.util.js';
 import {
@@ -90,6 +91,7 @@ export class PasskeyService {
     private readonly scope: AuthenticationScope = new AuthenticationScope(),
     @Optional() private readonly adapterHost?: HttpAdapterHost,
     private readonly events: AuthenticationEvents = new AuthenticationEvents(),
+    @Optional() private readonly registry?: AuthenticationRegistry,
   ) {
     this.options = options?.passkey;
     if (this.options) {
@@ -125,7 +127,7 @@ export class PasskeyService {
       };
     }
     this.ttl = durationOr(this.options?.timeout, '5m');
-    this.userVerification = this.options?.userVerification ?? 'preferred';
+    this.userVerification = this.options?.userVerification ?? 'required';
     this.bindToBrowser = this.options?.bindToBrowser !== false;
     this.txCookieName = defaultCookieName('passkey_tx', this.options?.cookie);
   }
@@ -250,7 +252,9 @@ export class PasskeyService {
   /**
    * The options for `navigator.credentials.get()`. Without `userId` the
    * browser offers the passkeys it holds for the site (discoverable
-   * credentials); with it, only that user's.
+   * credentials); with it, only that user's. For a step-up check, pass the
+   * same `userId` to `verifyAuthentication()`, which is what refuses
+   * another user's passkey.
    */
   async authenticationOptions({
     userId,
@@ -308,19 +312,25 @@ export class PasskeyService {
    * anything wrong with the assertion: one answer for all of them.
    * `userVerified` says whether the authenticator checked the user (PIN,
    * biometrics), not only that they were present: with the default
-   * `userVerification: 'preferred'` an assertion without it is accepted, so
-   * require it for anything sensitive, or set `'required'`.
+   * `userVerification: 'required'` an assertion without it is refused, and
+   * with `'preferred'` it is accepted, so check it for anything sensitive.
+   *
+   * Without `userId` the result is whichever user's passkey signed. For a
+   * step-up check, pass the signed-in user's id as `userId`: a passkey of
+   * another user is refused (`user`), and pass the same `userId` to
+   * `authenticationOptions()` so the browser offers only that user's
+   * passkeys.
    */
   async verifyAuthentication(
     response: PasskeyAuthenticationResponse,
-    { request }: { request?: PasskeyRequest } = {},
+    { request, userId }: { request?: PasskeyRequest; userId?: string } = {},
   ): Promise<{
     userId: string;
     credentialId: string;
     userVerified: boolean;
   } | null> {
     try {
-      return await this.assert(response, request);
+      return await this.assert(response, request, userId);
     } catch (error) {
       if (error instanceof PasskeyError) {
         this.events.emit({ type: 'passkey-refused', reason: error.reason });
@@ -336,8 +346,12 @@ export class PasskeyService {
    * another origin is refused with a 403, the browser's previous session is
    * replaced, and a user with a confirmed authenticator gets a pending MFA
    * session (a user-verified passkey does not skip the second factor).
-   * `null` for anything wrong with the assertion (`passkey-refused` says
-   * what). Outside HTTP, pass the `request` that carries the cookie.
+   * `null` for anything wrong with the assertion, or when a registered
+   * `PasskeyHandler.resolveUser()` refuses the user (`passkey-refused` says
+   * what). `request` is the HTTP request that carries the transaction
+   * cookie, for a caller that is not inside the request's scope (a
+   * `bindToBrowser` challenge needs a response to set its cookie on, so
+   * `authenticationOptions()` is HTTP only unless `bindToBrowser: false`).
    */
   async authenticate(
     response: PasskeyAuthenticationResponse,
@@ -355,6 +369,15 @@ export class PasskeyService {
     if (!verified) {
       return null;
     }
+    // Optional: lets the app refuse a disabled account, which a passkey alone would sign in.
+    const handler = this.registry?.handler('passkey');
+    if (handler) {
+      const account = await handler.resolveUser(verified.userId);
+      if (!account || account.id !== verified.userId) {
+        this.events.emit({ type: 'passkey-refused', reason: 'refused' });
+        return null;
+      }
+    }
     return this.signIn.signIn(verified.userId, { method: 'passkey' });
   }
 
@@ -371,6 +394,7 @@ export class PasskeyService {
   private async assert(
     response: PasskeyAuthenticationResponse,
     request?: PasskeyRequest,
+    expectedUserId?: string,
   ) {
     const options = this.feature();
     const { challenge, clientData } = await this.takeChallenge(
@@ -389,6 +413,10 @@ export class PasskeyService {
       (challenge.userId !== undefined && challenge.userId !== passkey.userId)
     ) {
       throw new PasskeyError('credential');
+    }
+    // A step-up check is for one user: another user's passkey, however valid, proves nothing about them.
+    if (expectedUserId !== undefined && passkey.userId !== expectedUserId) {
+      throw new PasskeyError('user');
     }
     const handle = response.response.userHandle;
     if (handle && !safeEqual(handle, passkey.userHandle)) {

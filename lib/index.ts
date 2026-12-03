@@ -103,6 +103,7 @@ export type {
   OidcStartOptions,
   OidcStateStore,
   OidcTransaction,
+  PasskeyAccount,
   PasskeyAlgorithm,
   PasskeyAuthenticationOptions,
   PasskeyAuthenticationResponse,
@@ -113,6 +114,7 @@ export type {
   PasskeyRecord,
   PasskeyRegistrationOptions,
   PasskeyRegistrationResponse,
+  PasskeyRequest,
   PasskeyStore,
   PasskeyUser,
   PasswordHasherOptions,
@@ -164,6 +166,7 @@ export { MagicLinkService } from './magic-link/magic-link.service.js';
 export { InMemoryMagicLinkStore } from './magic-link/in-memory-magic-link.store.js';
 
 // Passkeys
+export { PasskeyHandler } from './passkey/passkey.handler.js';
 export { PasskeyService } from './passkey/passkey.service.js';
 export { InMemoryPasskeyStore } from './passkey/in-memory-passkey.store.js';
 

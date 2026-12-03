@@ -2,12 +2,14 @@ import type { EmailVerificationHandler } from '../account/email-verification.han
 import type { PasswordResetHandler } from '../account/password-reset.handler.js';
 import type { MagicLinkHandler } from '../magic-link/magic-link.handler.js';
 import type { OidcAccountResolver } from '../oidc/oidc-account.resolver.js';
+import type { PasskeyHandler } from '../passkey/passkey.handler.js';
 import type { AuthenticationProvider } from '../providers/authentication.provider.js';
 
 /**
  * The feature handlers, by the name of the module option each one goes
  * with: what `registerHandler()` takes. A feature needs both, its option and
- * its handler, or the module refuses to start.
+ * its handler, or the module refuses to start; `passkey` is the exception,
+ * whose handler is optional (a handler without the option is still refused).
  */
 export interface AuthenticationHandlers {
   /** Delivers verification links and records verified addresses. */
@@ -18,6 +20,8 @@ export interface AuthenticationHandlers {
   magicLink: MagicLinkHandler;
   /** Maps an OpenID Connect identity to a user. */
   oidc: OidcAccountResolver;
+  /** Optional: refuses a user before a passkey signs them in. */
+  passkey: PasskeyHandler;
 }
 
 export type AuthenticationHandlerName = keyof AuthenticationHandlers;

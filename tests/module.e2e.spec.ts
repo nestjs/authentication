@@ -284,7 +284,7 @@ describe('AuthenticationRegistry', () => {
 
       expect(() => registry.registerHandler('magic' as never, magicLink as never)).toThrow(
         'AuthenticationRegistry.registerHandler(): unknown feature `magic`. The features are emailVerification (EmailVerificationHandler), ' +
-          'passwordReset (PasswordResetHandler), magicLink (MagicLinkHandler), oidc (OidcAccountResolver).',
+          'passwordReset (PasswordResetHandler), magicLink (MagicLinkHandler), oidc (OidcAccountResolver), passkey (PasskeyHandler).',
       );
 
       expect(() => registry.registerHandler('passwordReset', { send() {} } as never)).toThrow(

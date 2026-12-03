@@ -262,6 +262,11 @@ describe.each(adapters.map((a) => a.name))('passkeys (%s)', (adapter) => {
         .set('Cookie', first.tx)
         .send(assertion)
         .expect(401);
+      // It is the challenge that refuses the replay, before the counter is looked at.
+      expect(events).toContainEqual({
+        type: 'passkey-refused',
+        reason: 'challenge',
+      });
 
       const second = await ask();
       await http()

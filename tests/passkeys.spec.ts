@@ -1,16 +1,11 @@
 /** `PasskeyService` against a software authenticator that builds the bytes a browser would send. */
-import {
-  createHash,
-  generateKeyPairSync,
-  randomBytes,
-  sign,
-  type KeyObject,
-} from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
+  AuthenticationEvents,
+  AuthenticationRegistry,
   InMemoryPasskeyStore,
   PasskeyError,
-  type PasskeyAuthenticationResponse,
   type PasskeyOptions,
   type PasskeyRegistrationResponse,
 } from '../lib/index.js';
@@ -20,7 +15,6 @@ import {
   Authenticator,
   ORIGIN,
   RP_ID,
-  sha,
 } from './support/webauthn-authenticator.js';
 
 function setup(passkey: Partial<PasskeyOptions> = {}) {
@@ -93,7 +87,7 @@ describe('PasskeyService', () => {
   }
 
   it('describes the registration: no attestation, existing passkeys excluded', async () => {
-    const { service, user, enroll } = setup();
+    const { service, user } = setup();
     const first = await service.registrationOptions(user);
     expect(first).toMatchObject({
       rp: { id: RP_ID, name: 'App' },
@@ -382,7 +376,10 @@ describe('PasskeyService', () => {
   );
 
   it('says whether the user was verified, not only present', async () => {
-    const { service, handle, enroll } = setup();
+    // Only `'preferred'` accepts an assertion the authenticator did not verify.
+    const { service, handle, enroll } = setup({
+      userVerification: 'preferred',
+    });
     const authenticator = new Authenticator('ES256');
     await enroll(authenticator);
     for (const [flags, userVerified] of [
@@ -444,9 +441,12 @@ describe('PasskeyService', () => {
     ).not.toBeNull();
   });
 
-  it('requires user verification when configured', async () => {
-    const { service, handle, enroll } = setup({ userVerification: 'required' });
+  it('requires user verification by default, so a passkey alone never signs in', async () => {
+    const { service, handle, enroll } = setup();
     const authenticator = new Authenticator('ES256');
+    expect(await service.authenticationOptions()).toMatchObject({
+      userVerification: 'required',
+    });
     const options = await service.registrationOptions({
       id: 'user-1',
       name: 'ada',
@@ -508,6 +508,109 @@ describe('PasskeyService', () => {
     expect(await service.removePasskey('user-2', record.id)).toBe(false);
     expect(await service.removePasskey(user.id, record.id)).toBe(true);
     expect(await service.listPasskeys(user.id)).toEqual([]);
+  });
+
+  it('refuses another user’s passkey when a userId is given', async () => {
+    const { service, handle, enroll, user } = setup();
+    const authenticator = new Authenticator('ES256');
+    await enroll(authenticator);
+    const verify = async (userId?: string) =>
+      service.verifyAuthentication(
+        authenticator.assert(
+          (await service.authenticationOptions({ userId })).challenge,
+          handle(),
+        ),
+        { userId },
+      );
+
+    // Without a userId it is whichever user's passkey signed.
+    expect(await verify()).toMatchObject({ userId: user.id });
+    expect(await verify(user.id)).toMatchObject({ userId: user.id });
+    // The options named nobody, so only `verifyAuthentication()` can refuse it.
+    expect(
+      await service.verifyAuthentication(
+        authenticator.assert(
+          (await service.authenticationOptions()).challenge,
+          handle(),
+        ),
+        { userId: 'user-2' },
+      ),
+    ).toBeNull();
+  });
+
+  describe('PasskeyHandler', () => {
+    const options = {
+      passkey: {
+        rpId: RP_ID,
+        rpName: 'App',
+        origins: [ORIGIN],
+        bindToBrowser: false,
+      },
+    };
+
+    /** A service that signs in by returning the user id, with a handler (or none) registered. */
+    function withHandler(
+      resolveUser?: (userId: string) => { id: string } | null,
+    ) {
+      const events = new AuthenticationEvents();
+      const seen: unknown[] = [];
+      events.events$.subscribe((event) => seen.push(event));
+      const registry = new AuthenticationRegistry(options);
+      if (resolveUser) {
+        registry.registerHandler('passkey', { resolveUser });
+      }
+      const signIn = {
+        refuseCrossOrigin() {},
+        signIn: async (userId: string) => ({ userId }),
+      };
+      const service = new PasskeyService(
+        storageWith({ passkeys: new InMemoryPasskeyStore() }),
+        options,
+        signIn as never,
+        undefined,
+        undefined,
+        events,
+        registry,
+      );
+      const authenticate = async () => {
+        const authenticator = new Authenticator('ES256');
+        const registration = await service.registrationOptions({
+          id: 'user-1',
+          name: 'ada',
+        });
+        await service.verifyRegistration(
+          'user-1',
+          authenticator.register(registration.challenge),
+        );
+        return service.authenticate(
+          authenticator.assert(
+            (await service.authenticationOptions()).challenge,
+            registration.user.id,
+          ),
+        );
+      };
+      return { authenticate, seen };
+    }
+
+    it('signs the user in without a handler', async () => {
+      expect(await withHandler().authenticate()).toEqual({ userId: 'user-1' });
+    });
+
+    it('signs the user in when the handler returns the account', async () => {
+      const { authenticate } = withHandler((id) => ({ id }));
+      expect(await authenticate()).toEqual({ userId: 'user-1' });
+    });
+
+    it('refuses a user the handler refuses, or answers for another account', async () => {
+      for (const resolveUser of [() => null, () => ({ id: 'user-2' })]) {
+        const { authenticate, seen } = withHandler(resolveUser);
+        expect(await authenticate()).toBeNull();
+        expect(seen).toContainEqual({
+          type: 'passkey-refused',
+          reason: 'refused',
+        });
+      }
+    });
   });
 
   it('fails without options, and on options that cannot work', async () => {

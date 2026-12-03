@@ -10,7 +10,11 @@ export interface PasskeyOptions {
   origins: string[];
   /** How long a challenge lasts, and the browser's timeout. Default `'5m'`. */
   timeout?: Duration;
-  /** Default `'preferred'`. With `'required'` an assertion without user verification is refused. */
+  /**
+   * Default `'required'`: an assertion without user verification (a PIN or
+   * biometrics) is refused, so a passkey alone never signs in. Set
+   * `'preferred'` to accept one the authenticator did not verify.
+   */
   userVerification?: 'required' | 'preferred' | 'discouraged';
   /**
    * Whether a sign-in works only in the browser that asked for its options.
@@ -37,6 +41,12 @@ export interface PasskeyOptions {
 export type PasskeyRequest = {
   headers: Record<string, string | string[] | undefined>;
 };
+
+/** The account behind a passkey, as `PasskeyHandler.resolveUser()` returns it. */
+export interface PasskeyAccount {
+  /** The id the handler was asked about: a different one is refused. */
+  id: string;
+}
 
 /** The account a passkey is registered to. */
 export interface PasskeyUser {
@@ -114,4 +124,5 @@ export type PasskeyFailure =
   | 'credential'
   | 'user'
   | 'signature'
-  | 'counter';
+  | 'counter'
+  | 'refused';

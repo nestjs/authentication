@@ -137,7 +137,10 @@ export interface AuthenticationMagicLinkRefusedEvent {
  * `browser` is an assertion whose browser holds no transaction cookie for the
  * challenge (answered elsewhere, or started by another site's page: nothing
  * was consumed); `challenge`: unknown, used or expired; `credential`,
- * `user`, `signature`, `counter` and the rest say what did not check out.
+ * `user`, `signature`, `counter` and the rest say what did not check out
+ * (`user` also covers a passkey of another user than the `userId` passed to
+ * `verifyAuthentication()`). `refused`: the assertion was good, but
+ * `PasskeyHandler.resolveUser()` returned `null`, or another account.
  * `PasskeyService` answers all of them with `null`.
  */
 export interface AuthenticationPasskeyRefusedEvent {
