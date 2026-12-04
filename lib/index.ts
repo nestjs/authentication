@@ -86,6 +86,9 @@ export type {
   JwtVerifierOptions,
   MagicLink,
   MagicLinkAccount,
+  MagicLinkCodeOptions,
+  MagicLinkCodeRecord,
+  MagicLinkCodeStore,
   MagicLinkOptions,
   MagicLinkRecord,
   MagicLinkRequest,
@@ -164,6 +167,7 @@ export { TokenService } from './jwt/token.service.js';
 export { MagicLinkHandler } from './magic-link/magic-link.handler.js';
 export { MagicLinkService } from './magic-link/magic-link.service.js';
 export { InMemoryMagicLinkStore } from './magic-link/in-memory-magic-link.store.js';
+export { InMemoryMagicLinkCodeStore } from './magic-link/in-memory-magic-link-code.store.js';
 
 // Passkeys
 export { PasskeyHandler } from './passkey/passkey.handler.js';

@@ -29,6 +29,7 @@ import { AuthenticationRegistry, LOCK_REGISTRY } from '../services/authenticatio
 import { AuthenticationEvents } from '../events/authentication-events.service.js';
 import type { RefreshTokenRecord } from '../interfaces/refresh-token-store.interface.js';
 import { TokenService } from '../jwt/token.service.js';
+import type { MagicLinkCodeRecord } from '../interfaces/magic-link-code-store.interface.js';
 import type { MagicLinkRecord, MagicLinkStore } from '../interfaces/magic-link-store.interface.js';
 import { MfaService } from '../mfa/mfa.service.js';
 import { base32Decode, hotp } from '../mfa/otp.util.js';
@@ -42,8 +43,8 @@ import { SignInService } from '../session/sign-in.service.js';
 
 export interface AuthenticationStoreContractOptions {
   /**
-   * The contracts to check, which `create()` must return. Default: the six every app has. `'passkeys'` is checked only when listed (passkeys are opt-in, so a
-   * `create()` written before they existed still passes).
+   * The contracts to check, which `create()` must return. Default: the six every app has. `'passkeys'` and `'magicLinkCodes'` are checked only when listed
+   * (both features are opt-in, so a `create()` written before they existed still passes).
    * An app that splits storage runs the suite once per provider:
    * `{ contracts: ['sessions'] }` for its Redis store, the rest for its SQL one.
    */
@@ -56,7 +57,7 @@ export interface AuthenticationStoreContractOptions {
    */
   concurrent?: boolean;
   /**
-   * The most pending magic links, OIDC logins, passkey challenges and email tokens your store
+   * The most pending magic links, magic link codes, OIDC logins, passkey challenges and email tokens your store
    * keeps (per kind). When set, a case per kind saves `maxPending + 2` and
    * checks the two that expire first are gone: configure your store with a
    * small cap in the test.
@@ -75,7 +76,9 @@ export interface AuthenticationStoreContractCase {
 /** Stores on fresh state: `create()` is called once per case. */
 export type AuthenticationStoreFactory = () => AuthenticationStorageSources | Promise<AuthenticationStorageSources>;
 
-const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'oidcStates', 'passkeys', 'emailTokens'];
+const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'oidcStates', 'passkeys', 'emailTokens'];
+/** Checked only when listed: the features they go with are opt-in. */
+const OPT_IN: AuthenticationStorageContract[] = ['passkeys', 'magicLinkCodes'];
 const SECRET = 'contract-suite-secret-of-at-least-32-bytes!';
 const T0 = 1_700_000_000_000;
 const at = (ms: number) => new Date(T0 + ms);
@@ -90,7 +93,7 @@ export function authenticationStoreContract(
   create: AuthenticationStoreFactory,
   options: AuthenticationStoreContractOptions = {},
 ): AuthenticationStoreContractCase[] {
-  const contracts = options.contracts ?? ALL.filter((contract) => contract !== 'passkeys');
+  const contracts = options.contracts ?? ALL.filter((contract) => !OPT_IN.includes(contract));
   for (const contract of contracts) {
     if (!ALL.includes(contract)) {
       throw new TypeError(`authenticationStoreContract(): unknown contract \`${contract}\``);
@@ -585,6 +588,84 @@ export function authenticationStoreContract(
     (store, record) => store.consumeMagicLink(record.id),
   );
 
+  // ---------------------------------------------------------------- magic link codes
+
+  add('magicLinkCodes', 'counts a guess on every code of a key, and deletes a code', async ({ magicLinkCodes: store }) => {
+    const [key, otherKey] = [id(), id()];
+    const first = magicLinkCode({ key });
+    const second = magicLinkCode({ key, createdAt: at(1_000) });
+    const other = magicLinkCode({ key: otherKey });
+    for (const record of [first, second, other]) {
+      same(await store.saveMagicLinkCode(record, 3), true, 'saveMagicLinkCode() resolves true under the cap');
+    }
+
+    same(await store.attemptMagicLinkCodes(id()), [], 'attemptMagicLinkCodes() of an unknown key');
+    same(byId(await store.attemptMagicLinkCodes(key)), byId([{ ...first, attempts: 1 }, { ...second, attempts: 1 }]), 'every code of the key comes back, with the guess counted');
+    same(byId(await store.attemptMagicLinkCodes(key)), byId([{ ...first, attempts: 2 }, { ...second, attempts: 2 }]), 'each call counts one more');
+    same(await store.attemptMagicLinkCodes(otherKey), [{ ...other, attempts: 1 }], "another key's code counts its own guesses");
+
+    await store.deleteMagicLinkCode(first.id);
+    same(await store.attemptMagicLinkCodes(key), [{ ...second, attempts: 3 }], 'deleteMagicLinkCode() deletes the code, and no other');
+    await store.deleteMagicLinkCode(first.id);
+    await store.deleteMagicLinkCode(id());
+  });
+
+  add('magicLinkCodes', 'caps the codes of an address, and drops expired ones as new ones are saved', async ({ magicLinkCodes: store }) => {
+    const email = `${uid()}@example.com`;
+    const soon = magicLinkCode({ email, expiresAt: at(1_000) });
+    const used = magicLinkCode({ email });
+    await store.saveMagicLinkCode(soon, 2);
+    await store.saveMagicLinkCode(used, 2);
+    for (let guess = 0; guess < 9; guess++) {
+      await store.attemptMagicLinkCodes(used.key);
+    }
+
+    const third = magicLinkCode({ email, createdAt: at(500) });
+    same(await store.saveMagicLinkCode(third, 2), false, 'a code past the cap is refused, however many guesses the others took');
+    same(await store.attemptMagicLinkCodes(third.key), [], '…and not kept');
+    same(await store.saveMagicLinkCode(magicLinkCode({ createdAt: at(500) }), 2), true, "another address has its own cap");
+
+    const fourth = magicLinkCode({ email, createdAt: at(1_000) }); // created when `soon` expired
+    same(await store.saveMagicLinkCode(fourth, 2), true, 'an expired code no longer counts');
+    same(await store.attemptMagicLinkCodes(soon.key), [], '…and is deleted when a new one is saved');
+    same(await store.attemptMagicLinkCodes(fourth.key), [{ ...fourth, attempts: 1 }], 'the new code is kept');
+  });
+
+  add(
+    'magicLinkCodes',
+    'keeps at most maxPending codes, dropping those that expire first',
+    async ({ magicLinkCodes: store }) => {
+      const records = Array.from({ length: maxPending! + 2 }, (_, i) => magicLinkCode({ createdAt: at(i), expiresAt: at(900_000 + i) }));
+      for (const record of records) {
+        await store.saveMagicLinkCode(record, 3);
+      }
+
+      same(await store.attemptMagicLinkCodes(records[0].key), [], 'the code that expires first is dropped');
+      same(await store.attemptMagicLinkCodes(records[1].key), [], 'the code that expires second is dropped');
+      same((await store.attemptMagicLinkCodes(records[2].key)).length, 1, 'the next one is kept');
+      same((await store.attemptMagicLinkCodes(records.at(-1)!.key)).length, 1, 'the newest one is kept');
+    },
+    maxPending !== undefined,
+  );
+
+  add(
+    'magicLinkCodes',
+    'gives each of several parallel guesses its own count, and holds the cap under parallel saves',
+    async ({ magicLinkCodes: store }) => {
+      const record = magicLinkCode();
+      await store.saveMagicLinkCode(record, 3);
+      const guesses = await Promise.all(Array.from({ length: 8 }, () => store.attemptMagicLinkCodes(record.key)));
+      same(guesses.map(([code]) => code?.attempts).sort((a, b) => a! - b!), [1, 2, 3, 4, 5, 6, 7, 8], 'no two of 8 parallel guesses get the same count');
+
+      for (let round = 0; round < 3; round++) {
+        const email = `${uid()}@example.com`;
+        const saved = await Promise.all(Array.from({ length: 6 }, () => store.saveMagicLinkCode(magicLinkCode({ email }), 2)));
+        assert.ok(saved.filter(Boolean).length <= 2, 'no more than 2 of 6 parallel saves get under a cap of 2');
+      }
+    },
+    concurrent,
+  );
+
   pending<OidcTransaction, OidcStateStore>(
     'oidcStates',
     'login',
@@ -820,6 +901,12 @@ function refreshToken(userId: string, familyId: string, overrides: Partial<Refre
 function passkey(userId: string, overrides: Partial<PasskeyRecord> = {}): PasskeyRecord {
   return { id: id(), userId, userHandle: id(), publicKey: id(), algorithm: 'ES256', counter: 0, createdAt: at(0), ...overrides };
 }
+
+function magicLinkCode(overrides: Partial<MagicLinkCodeRecord> = {}): MagicLinkCodeRecord {
+  return { id: id(), key: id(), hash: id(), linkId: id(), email: `${uid()}@example.com`, attempts: 0, createdAt: at(0), expiresAt: at(900_000), ...overrides };
+}
+
+const byId = <T extends { id: string }>(records: T[]) => [...records].sort((a, b) => a.id.localeCompare(b.id));
 
 function emailToken(overrides: Partial<EmailTokenRecord> = {}): EmailTokenRecord {
   return { id: id(), purpose: 'password-reset', userId: uid(), email: `${uid()}@example.com`, createdAt: at(0), expiresAt: at(60_000), ...overrides };

@@ -7,6 +7,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import {
   InMemoryEmailTokenStore,
+  InMemoryMagicLinkCodeStore,
   InMemoryMagicLinkStore,
   InMemoryMfaStore,
   InMemoryOidcStateStore,
@@ -18,6 +19,8 @@ import {
   type EmailTokenPurpose,
   type EmailTokenRecord,
   type EmailTokenStore,
+  type MagicLinkCodeRecord,
+  type MagicLinkCodeStore,
   type MagicLinkRecord,
   type MagicLinkStore,
   type OidcStateStore,
@@ -33,13 +36,14 @@ const inMemory = (): AuthenticationStorageSources => ({
   refreshTokens: new InMemoryRefreshTokenStore(),
   mfa: new InMemoryMfaStore(),
   magicLinks: new InMemoryMagicLinkStore(),
+  magicLinkCodes: new InMemoryMagicLinkCodeStore(),
   oidcStates: new InMemoryOidcStateStore(),
   passkeys: new InMemoryPasskeyStore(),
   emailTokens: new InMemoryEmailTokenStore(),
 });
 
-/** Every contract, passkeys included: they are not in the suite's default run. */
-const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'oidcStates', 'passkeys', 'emailTokens'];
+/** Every contract, passkeys and magic link codes included: they are not in the suite's default run. */
+const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'oidcStates', 'passkeys', 'emailTokens'];
 
 describe('the in-memory stores pass the contract suite', () => {
   for (const c of authenticationStoreContract(inMemory, { concurrent: true, maxPending: 10_000, contracts: ALL })) {
@@ -142,6 +146,42 @@ class ReadThenDeleteMagicLinkStore extends ReadThenDelete<MagicLinkRecord> imple
   }
 }
 
+/** Reads the count, then writes it; counts the address's codes, then inserts. */
+class ReadThenWriteMagicLinkCodeStore implements MagicLinkCodeStore {
+  private readonly codes = new Map<string, MagicLinkCodeRecord>();
+
+  async saveMagicLinkCode(record: MagicLinkCodeRecord, maxPerEmail: number) {
+    for (const [id, code] of this.codes) {
+      if (code.expiresAt <= record.createdAt) {
+        this.codes.delete(id);
+      }
+    }
+    const before = [...this.codes.values()].filter((code) => code.email === record.email).length;
+    await tick();
+    if (before >= maxPerEmail) {
+      return false;
+    }
+    this.codes.set(record.id, { ...record });
+    return true;
+  }
+
+  async attemptMagicLinkCodes(key: string) {
+    const read = [...this.codes.values()].filter((code) => code.key === key).map((code) => ({ ...code }));
+    await tick();
+    for (const code of read) {
+      code.attempts++;
+      if (this.codes.has(code.id)) {
+        this.codes.set(code.id, { ...code });
+      }
+    }
+    return read;
+  }
+
+  async deleteMagicLinkCode(id: string) {
+    this.codes.delete(id);
+  }
+}
+
 class ReadThenDeleteOidcStateStore extends ReadThenDelete<OidcTransaction> implements OidcStateStore {
   async saveOidcState(transaction: OidcTransaction) {
     this.put(transaction.state, { ...transaction }, transaction.createdAt.getTime(), (t) => t.expiresAt.getTime());
@@ -204,6 +244,7 @@ const naive = (): AuthenticationStorageSources => ({
   refreshTokens: new ReadThenWriteRefreshTokenStore(),
   mfa: new ReadThenWriteMfaStore(),
   magicLinks: new ReadThenDeleteMagicLinkStore(),
+  magicLinkCodes: new ReadThenWriteMagicLinkCodeStore(),
   oidcStates: new ReadThenDeleteOidcStateStore(),
   passkeys: new ReadThenDeletePasskeyStore(),
   emailTokens: new ReadThenDeleteEmailTokenStore(),
@@ -237,6 +278,7 @@ describe('the contract suite catches stores that read, then write', () => {
         'mfa: parallel recordMfaFailure() calls never share a low count',
         'mfa: a burst of parallel guesses gets maxAttempts checks, not one per request (MfaService)',
         'magicLinks: hands a link out once under concurrency',
+        'magicLinkCodes: gives each of several parallel guesses its own count, and holds the cap under parallel saves',
         'oidcStates: hands a login out once under concurrency',
         'passkeys: hands a challenge out once under concurrency',
         'passkeys: of concurrent touchPasskey() calls, the stored counter ends at the highest one (what stops a replay of 6 after 6 and 5 race)',

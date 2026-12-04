@@ -18,6 +18,7 @@ import {
   EmailVerificationHandler,
   EmailVerificationService,
   InMemoryEmailTokenStore,
+  InMemoryMagicLinkCodeStore,
   InMemoryMagicLinkStore,
   InMemoryMfaStore,
   InMemoryOidcStateStore,
@@ -65,7 +66,7 @@ class Sessions extends SessionCookieProvider<{ id: string }> {
 }
 
 const KEY = 's'.repeat(32);
-const CONTRACTS: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'oidcStates', 'passkeys', 'emailTokens'];
+const CONTRACTS: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'oidcStates', 'passkeys', 'emailTokens'];
 
 /**
  * The database every instance of the app shares, as in-memory stores behind
@@ -77,6 +78,7 @@ class World {
   readonly refreshTokens = this.track('refreshTokens', new InMemoryRefreshTokenStore());
   readonly mfa = this.track('mfa', new InMemoryMfaStore());
   readonly magicLinks = this.track('magicLinks', new InMemoryMagicLinkStore());
+  readonly magicLinkCodes = this.track('magicLinkCodes', new InMemoryMagicLinkCodeStore());
   readonly oidcStates = this.track('oidcStates', new InMemoryOidcStateStore());
   readonly passkeys = this.track('passkeys', new InMemoryPasskeyStore());
   readonly emailTokens = this.track('emailTokens', new InMemoryEmailTokenStore());
@@ -239,9 +241,11 @@ describe('the production guard and what the features read', () => {
     const verificationLinks: string[] = [];
     const tokenOf = (links: string[]) => new URL(links.at(-1)!).searchParams.get('token')!;
 
+    const magicCodes: (string | undefined)[] = [];
     class Links extends MagicLinkHandler {
-      send({ url }: { url: string }) {
+      send({ url, code }: { url: string; code?: string }) {
         magicLinks.push(url);
+        magicCodes.push(code);
       }
       resolveUser(email: string) {
         return { id: email.split('@')[0]!, email };
@@ -345,6 +349,19 @@ describe('the production guard and what the features read', () => {
 
           const first = await links.create('u1@example.com');
           expect(await links.consume(tokenOf(magicLinks), browser(first.cookie))).toMatchObject({ session: { userId: 'u1' } });
+        },
+      },
+      {
+        // With the links it is an option of: `magicLink.code` adds the codes' own store to theirs.
+        feature: 'magicLinkCode',
+        options: () => ({ handlers: { magicLink: new Links() }, options: { magicLink: { url: 'https://example.com/magic', code: true } } }),
+        contracts: ['sessions', 'magicLinks', 'magicLinkCodes'],
+        flows: async (app) => {
+          const links = app.get(MagicLinkService);
+          const browser = (cookie?: string) => ({ request: { headers: { cookie: cookie?.split(';')[0] } } });
+
+          const first = await links.create('u1@example.com');
+          expect(await links.consumeCode('u1@example.com', magicCodes.at(-1)!, browser(first.cookie))).toMatchObject({ session: { userId: 'u1' } });
         },
       },
       {

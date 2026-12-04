@@ -1,5 +1,6 @@
 import type { EmailTokenStore } from './email-token-store.interface.js';
 import type { RefreshTokenStore } from './refresh-token-store.interface.js';
+import type { MagicLinkCodeStore } from './magic-link-code-store.interface.js';
 import type { MagicLinkStore } from './magic-link-store.interface.js';
 import type { MfaStore } from './mfa-store.interface.js';
 import type { OidcStateStore } from './oidc-state-store.interface.js';
@@ -18,6 +19,8 @@ export interface AuthenticationStorageSources {
   mfa?: MfaStore;
   /** Pending magic links. */
   magicLinks?: MagicLinkStore;
+  /** The sign-in codes emailed with magic links (`magicLink.code`). */
+  magicLinkCodes?: MagicLinkCodeStore;
   /** OAuth / OpenID Connect logins in progress. */
   oidcStates?: OidcStateStore;
   /** Passkeys and the challenges in flight. */

@@ -130,6 +130,37 @@ export class MagicLinkEntity {
   redirectTo!: string | null;
 }
 
+/** The codes emailed with magic links (`magicLink.code`): found by `key`, capped per `email`. */
+@Entity('magic_link_codes')
+@Index('magic_link_codes_key_idx', ['key'])
+@Index('magic_link_codes_email_idx', ['email'])
+@Index('magic_link_codes_expires_at_idx', ['expiresAt'])
+export class MagicLinkCodeEntity {
+  @PrimaryColumn({ type: 'text' })
+  id!: string;
+
+  @Column({ type: 'text' })
+  key!: string;
+
+  @Column({ type: 'text' })
+  hash!: string;
+
+  @Column({ type: 'text', name: 'link_id' })
+  linkId!: string;
+
+  @Column({ type: 'text' })
+  email!: string;
+
+  @Column({ type: 'integer' })
+  attempts!: number;
+
+  @Column({ type: 'timestamptz', name: 'created_at' })
+  createdAt!: Date;
+
+  @Column({ type: 'timestamptz', name: 'expires_at' })
+  expiresAt!: Date;
+}
+
 /** A `bigint` column comes back from the driver as a string: the signature counter is a number. */
 const asNumber = { to: (value: number) => value, from: (value: string | number) => Number(value) };
 

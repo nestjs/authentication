@@ -33,6 +33,14 @@ export interface IssueTokensOptions {
    * TOTP `code` or a `recoveryCode`. Ignored for other users.
    */
   secondFactor?: { code?: string; recoveryCode?: string };
+  /**
+   * Runs once the second factor passed (or none was needed), before
+   * anything is stored or signed: the place to spend the one-time proof the
+   * sign-in rests on (an emailed code, a handoff code), so a missing or
+   * wrong second factor leaves it usable. Throw to refuse: `issue()`
+   * rejects with what it threw, and issues nothing.
+   */
+  beforeIssue?: () => void | Promise<void>;
 }
 
 /**

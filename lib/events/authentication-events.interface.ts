@@ -124,11 +124,16 @@ export interface AuthenticationEmailVerifiedEvent {
  * `expired`: past `magicLink.ttl`. `refused`:
  * `MagicLinkHandler.resolveUser()` returned `null`, or an account whose
  * stored address is not the one the link was sent to.
+ *
+ * A code (`magicLink.code`) is refused for the same reasons, and two of its
+ * own: `code`: a wrong code for an address that has one pending here;
+ * `locked`: every pending code of the address used up its guesses
+ * (`code.maxAttempts`).
  */
 export interface AuthenticationMagicLinkRefusedEvent {
   type: 'magic-link-refused';
-  reason: 'not-this-browser' | 'unknown' | 'expired' | 'refused';
-  /** The address the link was sent to, once the link was looked up (`expired`, `refused`). */
+  reason: 'not-this-browser' | 'unknown' | 'expired' | 'refused' | 'code' | 'locked';
+  /** The address the link was sent to, once the link or code was looked up (`expired`, `refused`, `code`, `locked`). */
   email?: string;
 }
 

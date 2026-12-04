@@ -3,7 +3,9 @@ import { InMemoryEmailTokenStore } from '../account/in-memory-email-token.store.
 import type { EmailTokenStore } from '../interfaces/email-token-store.interface.js';
 import { InMemoryRefreshTokenStore } from '../jwt/in-memory-refresh-token.store.js';
 import type { RefreshTokenStore } from '../interfaces/refresh-token-store.interface.js';
+import { InMemoryMagicLinkCodeStore } from '../magic-link/in-memory-magic-link-code.store.js';
 import { InMemoryMagicLinkStore } from '../magic-link/in-memory-magic-link.store.js';
+import type { MagicLinkCodeStore } from '../interfaces/magic-link-code-store.interface.js';
 import type { MagicLinkStore } from '../interfaces/magic-link-store.interface.js';
 import { InMemoryMfaStore } from '../mfa/in-memory-mfa.store.js';
 import type { MfaStore } from '../interfaces/mfa-store.interface.js';
@@ -50,6 +52,8 @@ export const CONTRACTS_BY_FEATURE = {
   mfa: ['mfa'],
   /** `magicLinkHandler`: pending links, then `SignInService.signIn()`. */
   magicLink: ['sessions', 'magicLinks'],
+  /** `magicLink.code`: the codes emailed with the links. */
+  magicLinkCode: ['magicLinkCodes'],
   /** `passkey`: the passkeys and the challenges in flight, then `SignInService.signIn()`. */
   passkey: ['sessions', 'passkeys'],
   /** `oidcAccountResolver`: logins in progress, the session that links an account, then `SignInService.signIn()`. */
@@ -135,6 +139,12 @@ export const STORAGE_CONTRACTS: Record<AuthenticationStorageContract, ContractSp
     holds: 'pending magic links',
     methods: ['saveMagicLink', 'consumeMagicLink'],
     inMemory: () => new InMemoryMagicLinkStore(),
+  },
+  magicLinkCodes: {
+    interfaceName: 'MagicLinkCodeStore',
+    holds: 'emailed sign-in codes',
+    methods: ['saveMagicLinkCode', 'attemptMagicLinkCodes', 'deleteMagicLinkCode'],
+    inMemory: () => new InMemoryMagicLinkCodeStore(),
   },
   oidcStates: {
     interfaceName: 'OidcStateStore',
@@ -257,6 +267,10 @@ export class AuthenticationStorage {
   }
   get magicLinks(): MagicLinkStore {
     return this.source('magicLinks') as MagicLinkStore;
+  }
+
+  get magicLinkCodes(): MagicLinkCodeStore {
+    return this.source('magicLinkCodes') as MagicLinkCodeStore;
   }
   get oidcStates(): OidcStateStore {
     return this.source('oidcStates') as OidcStateStore;
