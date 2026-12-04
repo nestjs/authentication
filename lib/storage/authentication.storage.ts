@@ -52,8 +52,15 @@ export const CONTRACTS_BY_FEATURE = {
   refreshToken: ['refreshTokens'],
   /** `mfa`: enrollment, codes, recovery codes and the lockout; every sign-in checks for an authenticator. */
   mfa: ['mfa'],
-  /** `magicLinkHandler`: pending links, then `SignInService.signIn()`. */
-  magicLink: ['sessions', 'magicLinks'],
+  /**
+   * `magicLinkHandler`: the pending links. `consume()` and `consumeCode()`
+   * then sign a browser in through `SignInService.signIn()`, whose sessions
+   * are `sessionCookie`'s to ask for: an app that reads them has a
+   * `SessionCookieProvider`. `exchangeCode()` and `handOff()` create none,
+   * so an app that only issues tokens needs no `SessionStore` for its
+   * magic links.
+   */
+  magicLink: ['magicLinks'],
   /** `magicLink.code`: the codes emailed with the links. */
   magicLinkCode: ['magicLinkCodes'],
   /** `handoff`: the codes clients exchange; the tokens are `refreshToken`'s. */
