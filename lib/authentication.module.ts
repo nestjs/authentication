@@ -22,6 +22,7 @@ import { AUTHENTICATION_MODULE_OPTIONS } from './authentication.constants.js';
 import { AuthenticationEvents } from './events/authentication-events.service.js';
 import { WsAuthenticator } from './services/ws-authenticator.service.js';
 import { TokenService } from './jwt/token.service.js';
+import { HandoffService } from './handoff/handoff.service.js';
 import { MagicLinkService } from './magic-link/magic-link.service.js';
 import { PasskeyService } from './passkey/passkey.service.js';
 import { MfaService } from './mfa/mfa.service.js';
@@ -67,6 +68,7 @@ import { SignInService } from './session/sign-in.service.js';
     TokenService,
     EmailVerificationService,
     PasswordResetService,
+    HandoffService,
     MagicLinkService,
     PasskeyService,
     OidcService,
@@ -86,6 +88,7 @@ import { SignInService } from './session/sign-in.service.js';
     TokenService,
     EmailVerificationService,
     PasswordResetService,
+    HandoffService,
     MagicLinkService,
     PasskeyService,
     OidcService,

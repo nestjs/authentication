@@ -4,6 +4,8 @@ import {
   type EmailTokenPurpose,
   type EmailTokenRecord,
   type EmailTokenStore,
+  type HandoffRecord,
+  type HandoffStore,
   type MagicLinkCodeRecord,
   type MagicLinkCodeStore,
   type MagicLinkRecord,
@@ -33,6 +35,7 @@ import {
 } from 'typeorm';
 import {
   EmailTokenEntity,
+  HandoffEntity,
   MagicLinkCodeEntity,
   MagicLinkEntity,
   MfaAuthenticatorEntity,
@@ -55,7 +58,7 @@ import {
  */
 @Injectable()
 export class TypeOrmAuthenticationStore
-  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, MagicLinkCodeStore, OidcStateStore, PasskeyStore, EmailTokenStore
+  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, MagicLinkCodeStore, HandoffStore, OidcStateStore, PasskeyStore, EmailTokenStore
 {
   /** Pending links and logins kept per table: anyone can create them. */
   protected readonly maxPending: number = 100_000;
@@ -70,6 +73,7 @@ export class TypeOrmAuthenticationStore
       mfa: this,
       magicLinks: this,
       magicLinkCodes: this,
+      handoffs: this,
       oidcStates: this,
       passkeys: this,
       emailTokens: this,
@@ -292,6 +296,24 @@ export class TypeOrmAuthenticationStore
 
   async deleteMagicLinkCode(id: string): Promise<void> {
     await this.manager.delete(MagicLinkCodeEntity, { id });
+  }
+
+  // Sign-ins being handed to a token client
+
+  async saveHandoff(record: HandoffRecord): Promise<void> {
+    await this.manager.insert(HandoffEntity, { ...record, method: record.method ?? null });
+    await this.trim(HandoffEntity, record.createdAt);
+  }
+
+  async getHandoff(id: string): Promise<HandoffRecord | undefined> {
+    const row = await this.manager.findOneBy(HandoffEntity, { id });
+    return row ? withoutNulls({ ...row }) : undefined;
+  }
+
+  async consumeHandoff(id: string): Promise<HandoffRecord | undefined> {
+    // DELETE … RETURNING: of two requests with the same code, one gets the row.
+    const [row] = await this.deleteReturning(HandoffEntity, { id });
+    return row && withoutNulls(row);
   }
 
   // Sign-ins with Google in progress

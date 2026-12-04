@@ -75,6 +75,7 @@ export const storageRequirements: Provider = {
         // With their handlers: the registry refuses one without the other.
         magicLink: options.magicLink !== undefined,
         magicLinkCode: !!options.magicLink?.code,
+        handoff: options.handoff !== undefined,
         passkey: options.passkey !== undefined,
         oidc: options.oidc !== undefined,
         passwordReset: options.passwordReset !== undefined,
@@ -92,6 +93,7 @@ const KNOWN_OPTIONS = new Set<string>([
   'password',
   'mfa',
   'magicLink',
+  'handoff',
   'passkey',
   'accessToken',
   'refreshToken',
@@ -162,6 +164,7 @@ const LIFETIMES: [path: string, read: (options: AuthenticationModuleOptions) => 
   ['session.idleTtl', (options) => options.session?.idleTtl],
   ['mfa.pendingTtl', (options) => options.mfa?.pendingTtl],
   ['magicLink.ttl', (options) => options.magicLink?.ttl],
+  ['handoff.ttl', (options) => options.handoff?.ttl],
   ['oidc.transactionTtl', (options) => options.oidc?.transactionTtl],
   ['passwordReset.ttl', (options) => options.passwordReset?.ttl],
   ['emailVerification.ttl', (options) => options.emailVerification?.ttl],

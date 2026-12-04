@@ -161,6 +161,29 @@ export class MagicLinkCodeEntity {
   expiresAt!: Date;
 }
 
+/** Sign-ins being handed to a token client (`handoff`), by the SHA-256 of the code. */
+@Entity('handoffs')
+@Index('handoffs_expires_at_idx', ['expiresAt'])
+export class HandoffEntity {
+  @PrimaryColumn({ type: 'text' })
+  id!: string;
+
+  @Column({ type: 'text', name: 'user_id' })
+  userId!: string;
+
+  @Column({ type: 'text', name: 'code_challenge' })
+  codeChallenge!: string;
+
+  @Column({ type: 'text', nullable: true })
+  method!: string | null;
+
+  @Column({ type: 'timestamptz', name: 'created_at' })
+  createdAt!: Date;
+
+  @Column({ type: 'timestamptz', name: 'expires_at' })
+  expiresAt!: Date;
+}
+
 /** A `bigint` column comes back from the driver as a string: the signature counter is a number. */
 const asNumber = { to: (value: number) => value, from: (value: string | number) => Number(value) };
 

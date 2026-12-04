@@ -7,6 +7,7 @@ import { AssertionError } from 'node:assert';
 import { setImmediate as tick } from 'node:timers/promises';
 import {
   InMemoryEmailTokenStore,
+  InMemoryHandoffStore,
   InMemoryMagicLinkCodeStore,
   InMemoryMagicLinkStore,
   InMemoryMfaStore,
@@ -224,6 +225,7 @@ describe('authenticationStoreContract()', () => {
     // Passkeys and magic link codes are opt-in: a `create()` without them still passes the default run.
     expect(authenticationStoreContract(inMemory, { contracts: ['passkeys'] }).length).toBeGreaterThan(0);
     expect(authenticationStoreContract(() => ({ magicLinkCodes: new InMemoryMagicLinkCodeStore() }), { contracts: ['magicLinkCodes'] }).length).toBeGreaterThan(0);
+    expect(authenticationStoreContract(() => ({ handoffs: new InMemoryHandoffStore() }), { contracts: ['handoffs'] }).length).toBeGreaterThan(0);
     expect(full.length).toBeGreaterThan(plain.length);
     expect(plain.map((c) => c.name).every((name) => full.some((c) => c.name === name))).toBe(true);
     expect(new Set(full.map((c) => c.name)).size).toBe(full.length);

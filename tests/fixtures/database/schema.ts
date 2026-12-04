@@ -106,6 +106,20 @@ export const magicLinkCodes = pgTable(
   ],
 );
 
+// Sign-ins being handed to a token client (`handoff`), by the SHA-256 of the code.
+export const handoffs = pgTable(
+  'handoffs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    codeChallenge: text('code_challenge').notNull(),
+    method: text('method'),
+    createdAt: at('created_at').notNull(),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (table) => [index('handoffs_expires_at_idx').on(table.expiresAt)],
+);
+
 export const oidcLogins = pgTable(
   'oidc_logins',
   {

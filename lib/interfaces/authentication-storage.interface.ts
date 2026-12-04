@@ -1,4 +1,5 @@
 import type { EmailTokenStore } from './email-token-store.interface.js';
+import type { HandoffStore } from './handoff-store.interface.js';
 import type { RefreshTokenStore } from './refresh-token-store.interface.js';
 import type { MagicLinkCodeStore } from './magic-link-code-store.interface.js';
 import type { MagicLinkStore } from './magic-link-store.interface.js';
@@ -21,6 +22,8 @@ export interface AuthenticationStorageSources {
   magicLinks?: MagicLinkStore;
   /** The sign-in codes emailed with magic links (`magicLink.code`). */
   magicLinkCodes?: MagicLinkCodeStore;
+  /** Sign-ins being handed to a token client (`handoff`). */
+  handoffs?: HandoffStore;
   /** OAuth / OpenID Connect logins in progress. */
   oidcStates?: OidcStateStore;
   /** Passkeys and the challenges in flight. */

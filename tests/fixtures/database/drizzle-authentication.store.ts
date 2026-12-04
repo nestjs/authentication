@@ -4,6 +4,8 @@ import {
   type EmailTokenPurpose,
   type EmailTokenRecord,
   type EmailTokenStore,
+  type HandoffRecord,
+  type HandoffStore,
   type MagicLinkCodeRecord,
   type MagicLinkCodeStore,
   type MagicLinkRecord,
@@ -25,6 +27,7 @@ import { and, desc, eq, gt, inArray, isNull, lt, lte, or, sql, type SQL } from '
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   emailTokens,
+  handoffs,
   magicLinkCodes,
   magicLinks,
   mfaAuthenticators,
@@ -45,7 +48,7 @@ import {
  */
 @Injectable()
 export class DrizzleAuthenticationStore
-  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, MagicLinkCodeStore, OidcStateStore, PasskeyStore, EmailTokenStore
+  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, MagicLinkCodeStore, HandoffStore, OidcStateStore, PasskeyStore, EmailTokenStore
 {
   /** Pending links and logins kept per table: anyone can create them. */
   protected readonly maxPending: number = 100_000;
@@ -60,6 +63,7 @@ export class DrizzleAuthenticationStore
       mfa: this,
       magicLinks: this,
       magicLinkCodes: this,
+      handoffs: this,
       oidcStates: this,
       passkeys: this,
       emailTokens: this,
@@ -283,6 +287,24 @@ export class DrizzleAuthenticationStore
     await this.db.delete(magicLinkCodes).where(eq(magicLinkCodes.id, id));
   }
 
+  // Sign-ins being handed to a token client
+
+  async saveHandoff(record: HandoffRecord): Promise<void> {
+    await this.db.insert(handoffs).values(record);
+    await this.trim(handoffs, record.createdAt);
+  }
+
+  async getHandoff(id: string): Promise<HandoffRecord | undefined> {
+    const [row] = await this.db.select().from(handoffs).where(eq(handoffs.id, id));
+    return row && withoutNulls(row);
+  }
+
+  async consumeHandoff(id: string): Promise<HandoffRecord | undefined> {
+    // DELETE … RETURNING: of two requests with the same code, one gets the row.
+    const [row] = await this.db.delete(handoffs).where(eq(handoffs.id, id)).returning();
+    return row && withoutNulls(row);
+  }
+
   // Sign-ins with Google in progress
 
   async saveOidcState({ link, ...login }: OidcTransaction): Promise<void> {
@@ -366,7 +388,7 @@ export class DrizzleAuthenticationStore
 
   /** Deletes what expired, and past `maxPending`, what expires first. */
   private async trim(
-    table: typeof magicLinks | typeof magicLinkCodes | typeof oidcLogins | typeof passkeyChallenges | typeof emailTokens,
+    table: typeof magicLinks | typeof magicLinkCodes | typeof handoffs | typeof oidcLogins | typeof passkeyChallenges | typeof emailTokens,
     now: Date,
   ) {
     await this.db.delete(table).where(lte(table.expiresAt, now));
