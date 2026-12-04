@@ -4,6 +4,8 @@ import {
   type EmailTokenPurpose,
   type EmailTokenRecord,
   type EmailTokenStore,
+  type MagicLinkCodeRecord,
+  type MagicLinkCodeStore,
   type MagicLinkRecord,
   type MagicLinkStore,
   type MfaStore,
@@ -23,6 +25,7 @@ import { and, desc, eq, gt, inArray, isNull, lt, lte, or, sql, type SQL } from '
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   emailTokens,
+  magicLinkCodes,
   magicLinks,
   mfaAuthenticators,
   mfaFailures,
@@ -42,7 +45,7 @@ import {
  */
 @Injectable()
 export class DrizzleAuthenticationStore
-  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, OidcStateStore, PasskeyStore, EmailTokenStore
+  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, MagicLinkCodeStore, OidcStateStore, PasskeyStore, EmailTokenStore
 {
   /** Pending links and logins kept per table: anyone can create them. */
   protected readonly maxPending: number = 100_000;
@@ -56,6 +59,7 @@ export class DrizzleAuthenticationStore
       refreshTokens: this,
       mfa: this,
       magicLinks: this,
+      magicLinkCodes: this,
       oidcStates: this,
       passkeys: this,
       emailTokens: this,
@@ -250,6 +254,35 @@ export class DrizzleAuthenticationStore
     return row && withoutNulls(row);
   }
 
+  // The codes emailed with magic links
+
+  async saveMagicLinkCode(record: MagicLinkCodeRecord, maxPerEmail: number): Promise<boolean> {
+    // Insert, then count, each committed on its own (no transaction): every code counts itself
+    // and all those saved before it, so parallel requests cannot all slip under the cap.
+    await this.db.insert(magicLinkCodes).values(record);
+    await this.trim(magicLinkCodes, record.createdAt);
+    const [{ count }] = await this.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(magicLinkCodes)
+      .where(eq(magicLinkCodes.email, record.email));
+    if (count <= maxPerEmail) return true;
+    await this.db.delete(magicLinkCodes).where(eq(magicLinkCodes.id, record.id));
+    return false;
+  }
+
+  attemptMagicLinkCodes(key: string): Promise<MagicLinkCodeRecord[]> {
+    // UPDATE … RETURNING: each of several parallel guesses gets its own count.
+    return this.db
+      .update(magicLinkCodes)
+      .set({ attempts: sql`${magicLinkCodes.attempts} + 1` })
+      .where(eq(magicLinkCodes.key, key))
+      .returning();
+  }
+
+  async deleteMagicLinkCode(id: string): Promise<void> {
+    await this.db.delete(magicLinkCodes).where(eq(magicLinkCodes.id, id));
+  }
+
   // Sign-ins with Google in progress
 
   async saveOidcState({ link, ...login }: OidcTransaction): Promise<void> {
@@ -333,7 +366,7 @@ export class DrizzleAuthenticationStore
 
   /** Deletes what expired, and past `maxPending`, what expires first. */
   private async trim(
-    table: typeof magicLinks | typeof oidcLogins | typeof passkeyChallenges | typeof emailTokens,
+    table: typeof magicLinks | typeof magicLinkCodes | typeof oidcLogins | typeof passkeyChallenges | typeof emailTokens,
     now: Date,
   ) {
     await this.db.delete(table).where(lte(table.expiresAt, now));

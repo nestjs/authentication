@@ -98,11 +98,13 @@ export class TokenService {
    * nothing against the user's lockout; with a wrong one, `Invalid code`.
    * A verified second factor adds `mfa` to the `amr` claim, which
    * `@Authenticate({ mfa: true })` accepts; `claims.amr` cannot (see
-   * {@link IssueTokensOptions.claims}).
+   * {@link IssueTokensOptions.claims}). `beforeIssue` runs between the two:
+   * after the second factor, before anything is issued.
    */
-  async issue(userId: string, { claims, method, secondFactor }: IssueTokensOptions = {}): Promise<IssuedTokens> {
+  async issue(userId: string, { claims, method, secondFactor, beforeIssue }: IssueTokensOptions = {}): Promise<IssuedTokens> {
     const signer = this.requireSigner();
     const verified = await this.checkSecondFactor(userId, secondFactor);
+    await beforeIssue?.();
     const own = this.ownClaims(claims);
     const familyClaims = verified ? { ...own, amr: [...(own?.amr ?? []), 'mfa'] } : own;
 

@@ -86,6 +86,26 @@ export const magicLinks = pgTable(
   (table) => [index('magic_links_expires_at_idx').on(table.expiresAt)],
 );
 
+// The codes emailed with magic links (`magicLink.code`): found by `key`, capped per `email`.
+export const magicLinkCodes = pgTable(
+  'magic_link_codes',
+  {
+    id: text('id').primaryKey(),
+    key: text('key').notNull(),
+    hash: text('hash').notNull(),
+    linkId: text('link_id').notNull(),
+    email: text('email').notNull(),
+    attempts: integer('attempts').notNull(),
+    createdAt: at('created_at').notNull(),
+    expiresAt: at('expires_at').notNull(),
+  },
+  (table) => [
+    index('magic_link_codes_key_idx').on(table.key),
+    index('magic_link_codes_email_idx').on(table.email),
+    index('magic_link_codes_expires_at_idx').on(table.expiresAt),
+  ],
+);
+
 export const oidcLogins = pgTable(
   'oidc_logins',
   {

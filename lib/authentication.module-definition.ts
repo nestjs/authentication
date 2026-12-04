@@ -74,6 +74,7 @@ export const storageRequirements: Provider = {
         mfa: options.mfa !== undefined,
         // With their handlers: the registry refuses one without the other.
         magicLink: options.magicLink !== undefined,
+        magicLinkCode: !!options.magicLink?.code,
         passkey: options.passkey !== undefined,
         oidc: options.oidc !== undefined,
         passwordReset: options.passwordReset !== undefined,

@@ -4,6 +4,8 @@ import {
   type EmailTokenPurpose,
   type EmailTokenRecord,
   type EmailTokenStore,
+  type MagicLinkCodeRecord,
+  type MagicLinkCodeStore,
   type MagicLinkRecord,
   type MagicLinkStore,
   type MfaStore,
@@ -31,6 +33,7 @@ import {
 } from 'typeorm';
 import {
   EmailTokenEntity,
+  MagicLinkCodeEntity,
   MagicLinkEntity,
   MfaAuthenticatorEntity,
   MfaFailureEntity,
@@ -52,7 +55,7 @@ import {
  */
 @Injectable()
 export class TypeOrmAuthenticationStore
-  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, OidcStateStore, PasskeyStore, EmailTokenStore
+  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, MagicLinkCodeStore, OidcStateStore, PasskeyStore, EmailTokenStore
 {
   /** Pending links and logins kept per table: anyone can create them. */
   protected readonly maxPending: number = 100_000;
@@ -66,6 +69,7 @@ export class TypeOrmAuthenticationStore
       refreshTokens: this,
       mfa: this,
       magicLinks: this,
+      magicLinkCodes: this,
       oidcStates: this,
       passkeys: this,
       emailTokens: this,
@@ -262,6 +266,34 @@ export class TypeOrmAuthenticationStore
     return row && withoutNulls(row);
   }
 
+  // The codes emailed with magic links
+
+  async saveMagicLinkCode(record: MagicLinkCodeRecord, maxPerEmail: number): Promise<boolean> {
+    // Insert, then count, each committed on its own (no transaction): every code counts itself
+    // and all those saved before it, so parallel requests cannot all slip under the cap.
+    await this.manager.insert(MagicLinkCodeEntity, record);
+    await this.trim(MagicLinkCodeEntity, record.createdAt);
+    if ((await this.manager.countBy(MagicLinkCodeEntity, { email: record.email })) <= maxPerEmail) return true;
+    await this.manager.delete(MagicLinkCodeEntity, { id: record.id });
+    return false;
+  }
+
+  async attemptMagicLinkCodes(key: string): Promise<MagicLinkCodeRecord[]> {
+    // UPDATE … RETURNING: each of several parallel guesses gets its own count.
+    const { raw } = await this.manager
+      .createQueryBuilder()
+      .update(MagicLinkCodeEntity)
+      .set({ attempts: () => 'attempts + 1' })
+      .where({ key })
+      .returning('*')
+      .execute();
+    return this.rowsOf(MagicLinkCodeEntity, raw);
+  }
+
+  async deleteMagicLinkCode(id: string): Promise<void> {
+    await this.manager.delete(MagicLinkCodeEntity, { id });
+  }
+
   // Sign-ins with Google in progress
 
   async saveOidcState({ link, ...login }: OidcTransaction): Promise<void> {
@@ -354,6 +386,11 @@ export class TypeOrmAuthenticationStore
   /** `DELETE … RETURNING *`, as rows of the entity: the query builder returns raw column names. */
   private async deleteReturning<T extends ObjectLiteral>(entity: EntityTarget<T>, where: FindOptionsWhere<T>): Promise<T[]> {
     const { raw } = await this.manager.createQueryBuilder().delete().from(entity).where(where).returning('*').execute();
+    return this.rowsOf(entity, raw);
+  }
+
+  /** The raw rows of a `RETURNING *` as rows of the entity. */
+  private rowsOf<T extends ObjectLiteral>(entity: EntityTarget<T>, raw: unknown): T[] {
     const columns = this.dataSource.getMetadata(entity).columns;
     return (raw as Record<string, unknown>[]).map(
       (row) => Object.fromEntries(columns.map((column) => [column.propertyName, row[column.databaseName]])) as T,

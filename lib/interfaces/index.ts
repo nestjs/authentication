@@ -10,6 +10,7 @@ export * from './email-token-store.interface.js';
 export * from './email-verification.interface.js';
 export * from './jwt-options.interface.js';
 export * from './jwt.interface.js';
+export * from './magic-link-code-store.interface.js';
 export * from './magic-link-store.interface.js';
 export * from './magic-link.interface.js';
 export * from './mfa-options.interface.js';

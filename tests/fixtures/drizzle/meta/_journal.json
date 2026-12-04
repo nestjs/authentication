@@ -15,6 +15,13 @@
       "when": 1790322000000,
       "tag": "0001_passkeys",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1790668800000,
+      "tag": "0002_magic_link_codes",
+      "breakpoints": true
     }
   ]
 }

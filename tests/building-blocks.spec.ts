@@ -1199,6 +1199,32 @@ describe('TokenService', () => {
     }
   });
 
+  it('runs `beforeIssue` before anything is stored or signed, and issues nothing when it throws', async () => {
+    const refreshTokens = new InMemoryRefreshTokenStore();
+    const save = vi.spyOn(refreshTokens, 'saveRefreshToken');
+    const events = new AuthenticationEvents();
+    const seen: AuthenticationEvent[] = [];
+    events.events$.subscribe((event) => seen.push(event));
+    const service = new TokenService(storageWith({ refreshTokens }), { accessToken: { key: SECRET } }, events);
+
+    const savedBefore: number[] = [];
+    await service.issue('u1', { beforeIssue: async () => void savedBefore.push(save.mock.calls.length) });
+    expect(savedBefore).toEqual([0]);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    const refusal = new Error('the proof was spent');
+    seen.length = 0;
+    await expect(
+      service.issue('u1', {
+        beforeIssue: () => {
+          throw refusal;
+        },
+      }),
+    ).rejects.toBe(refusal);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([]);
+  });
+
   it('asks a user with an authenticator for a second factor, and records it in `amr`', async () => {
     let clock = 1_700_000_000_000;
     const mfaStore = new InMemoryMfaStore();
