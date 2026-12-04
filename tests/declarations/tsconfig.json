@@ -1,6 +1,4 @@
 {
-  // Resolves `@nestjs/authentication` through the package's own `exports`, so
-  // it type-checks against `dist` (run `npm run build` first).
   "compilerOptions": {
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
