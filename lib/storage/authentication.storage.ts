@@ -86,7 +86,11 @@ export function contractsUsedBy(features: Iterable<AuthenticationFeature>): Auth
   return CONTRACT_NAMES.filter((contract) => used.has(contract));
 }
 
-/** @internal What the configured features need from storage, computed by the module from its options. */
+/**
+ * What the configured features need from storage, computed by the module
+ * from its options. Not exported from the package, but the constructor of
+ * `AuthenticationStorage` names it, so it stays in the built declarations.
+ */
 export interface AuthenticationStorageRequirements {
   /** The contracts a configured feature uses ({@link contractsUsedBy}): the production guard checks these at startup. */
   contracts: AuthenticationStorageContract[];

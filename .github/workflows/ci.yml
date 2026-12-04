@@ -17,6 +17,8 @@ jobs:
       - run: npm run build
       - name: Typecheck the built declarations
         run: npx tsc -p tests/declarations
+      - name: Typecheck the declarations themselves
+        run: npx tsc -p tests/declarations/tsconfig.lib.json
       - run: npm run lint
 
   e2e:
