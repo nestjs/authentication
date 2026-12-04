@@ -8,6 +8,13 @@
       "when": 1790151065591,
       "tag": "0000_authentication",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1790322000000,
+      "tag": "0001_passkeys",
+      "breakpoints": true
     }
   ]
 }

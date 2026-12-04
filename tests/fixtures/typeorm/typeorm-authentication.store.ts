@@ -9,6 +9,9 @@ import {
   type MfaStore,
   type OidcStateStore,
   type OidcTransaction,
+  type PasskeyChallengeRecord,
+  type PasskeyRecord,
+  type PasskeyStore,
   type RefreshTokenRecord,
   type RefreshTokenStore,
   type SessionRecord,
@@ -33,6 +36,8 @@ import {
   MfaFailureEntity,
   MfaRecoveryCodeEntity,
   OidcLoginEntity,
+  PasskeyChallengeEntity,
+  PasskeyEntity,
   RefreshTokenEntity,
   SessionEntity,
   type Json,
@@ -47,7 +52,7 @@ import {
  */
 @Injectable()
 export class TypeOrmAuthenticationStore
-  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, OidcStateStore, EmailTokenStore
+  implements SessionStore, RefreshTokenStore, MfaStore, MagicLinkStore, OidcStateStore, PasskeyStore, EmailTokenStore
 {
   /** Pending links and logins kept per table: anyone can create them. */
   protected readonly maxPending: number = 100_000;
@@ -62,6 +67,7 @@ export class TypeOrmAuthenticationStore
       mfa: this,
       magicLinks: this,
       oidcStates: this,
+      passkeys: this,
       emailTokens: this,
     });
   }
@@ -274,6 +280,59 @@ export class TypeOrmAuthenticationStore
     if (!row) return undefined;
     const { linkUserId, linkSessionId, ...login } = withoutNulls(row);
     return linkUserId && linkSessionId ? { ...login, link: { userId: linkUserId, sessionId: linkSessionId } } : login;
+  }
+
+  // Passkeys
+
+  async savePasskeyChallenge(record: PasskeyChallengeRecord): Promise<void> {
+    await this.manager.insert(PasskeyChallengeEntity, {
+      ...record,
+      userId: record.userId ?? null,
+      userHandle: record.userHandle ?? null,
+    });
+    await this.trim(PasskeyChallengeEntity, record.createdAt);
+  }
+
+  async consumePasskeyChallenge(id: string): Promise<PasskeyChallengeRecord | undefined> {
+    // DELETE … RETURNING: of two assertions of the same challenge, one gets the row.
+    const [row] = await this.deleteReturning(PasskeyChallengeEntity, { id });
+    return row && (withoutNulls(row) as PasskeyChallengeRecord);
+  }
+
+  async savePasskey(record: PasskeyRecord): Promise<void> {
+    // The primary key rejects a credential id that is taken.
+    await this.manager.insert(PasskeyEntity, {
+      ...record,
+      transports: record.transports ?? null,
+      lastUsedAt: record.lastUsedAt ?? null,
+    });
+  }
+
+  async getPasskey(id: string): Promise<PasskeyRecord | undefined> {
+    const row = await this.manager.findOneBy(PasskeyEntity, { id });
+    return row ? (withoutNulls(row) as PasskeyRecord) : undefined;
+  }
+
+  async listUserPasskeys(userId: string): Promise<PasskeyRecord[]> {
+    const rows = await this.manager.find(PasskeyEntity, { where: { userId }, order: { createdAt: 'ASC' } });
+    return rows.map((row) => withoutNulls(row) as PasskeyRecord);
+  }
+
+  async touchPasskey(id: string, counter: number, usedAt: Date): Promise<boolean> {
+    // One conditional write: the counter must go up, or both be 0 (a synced passkey). Of two concurrent
+    // assertions with counters 6 and 5, the lower one finds the row already moved and writes nothing.
+    // A new counter of 0 is accepted only over a stored 0.
+    const { affected } = await this.manager.update(
+      PasskeyEntity,
+      { id, counter: counter === 0 ? 0 : LessThan(counter) },
+      { counter, lastUsedAt: usedAt },
+    );
+    return affected === 1;
+  }
+
+  async deletePasskey(id: string, userId: string): Promise<boolean> {
+    const { affected } = await this.manager.delete(PasskeyEntity, { id, userId });
+    return (affected ?? 0) > 0;
   }
 
   // Password reset and email verification links

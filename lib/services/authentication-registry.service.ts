@@ -17,6 +17,8 @@ interface HandlerSpec {
   optional?: readonly string[];
   /** What the option looks like, for the message when it's missing. */
   option: string;
+  /** The feature works without a handler: only a handler without the option is refused. */
+  handlerOptional?: boolean;
 }
 
 const HANDLERS: Record<AuthenticationHandlerName, HandlerSpec> = {
@@ -40,6 +42,12 @@ const HANDLERS: Record<AuthenticationHandlerName, HandlerSpec> = {
     className: 'OidcAccountResolver',
     methods: ['resolveUser'],
     option: "oidc: { callbackUrl: 'https://app.example.com/auth/oidc/:provider/callback', providers: { … } }",
+  },
+  passkey: {
+    className: 'PasskeyHandler',
+    methods: ['resolveUser'],
+    option: "passkey: { rpId: 'example.com', rpName: 'Example', origins: ['https://app.example.com'] }",
+    handlerOptional: true,
   },
 };
 
@@ -218,9 +226,9 @@ export class AuthenticationRegistry {
 
     const options = this.options ?? {};
     for (const feature of HANDLER_NAMES) {
-      const { className, option } = HANDLERS[feature];
+      const { className, option, handlerOptional = false } = HANDLERS[feature];
       const handler = this.handlers.get(feature);
-      if (options[feature] !== undefined && !handler) {
+      if (options[feature] !== undefined && !handler && !handlerOptional) {
         throw new Error(
           `AuthenticationModule: \`${feature}\` is configured, but no ${className} is registered. Write an ` +
             `@Injectable() class that extends ${className}, provide it in one of your modules, and register it from ` +

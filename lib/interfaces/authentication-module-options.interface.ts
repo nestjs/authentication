@@ -5,6 +5,7 @@ import type { RefreshTokenOptions } from './refresh-token-options.interface.js';
 import type { MagicLinkOptions } from './magic-link.interface.js';
 import type { MfaOptions } from './mfa-options.interface.js';
 import type { OidcOptions } from './oidc.interface.js';
+import type { PasskeyOptions } from './passkey.interface.js';
 import type { PasswordHasherOptions } from './password-hasher-options.interface.js';
 import type { SessionOptions } from './session.interface.js';
 
@@ -22,6 +23,8 @@ export interface AuthenticationModuleOptions {
   mfa?: MfaOptions;
   /** Goes with a registered `MagicLinkHandler` (`'magicLink'`): each fails at startup without the other. */
   magicLink?: MagicLinkOptions;
+  /** Enables `PasskeyService`. Needs the `sessions` and `passkeys` stores. */
+  passkey?: PasskeyOptions;
   /**
    * The access tokens `TokenService` issues, and that `JwtBearerProvider`
    * verifies unless it is given its own `key` or `jwks`.

@@ -16,6 +16,7 @@ import { SignInService } from '../session/sign-in.service.js';
 import type { MagicLinkOptions, MagicLinkRequest, CreatedMagicLink } from '../interfaces/magic-link.interface.js';
 import { MagicLinkError } from '../errors/magic-link.error.js';
 import { MagicLinkHandler } from './magic-link.handler.js';
+import { PENDING_TRANSACTIONS, readPending, writePending, type PendingTransaction } from '../utils/transaction-cookie.util.js';
 import { isMailableEmail, normalizeEmail } from '../account/email.util.js';
 
 /**
@@ -30,30 +31,6 @@ function linkId(token: string, binding: string | undefined): string {
 /** Which link a browser's cookie is for: a public hint, computable from the link. */
 function hintOf(token: string): string {
   return sha256(`nestjs-authentication magic-link hint ${token}`).slice(0, 12);
-}
-
-/**
- * How many links a browser holds the secrets of: a "resend" leaves the
- * links it requested before usable there, up to this many.
- */
-const PENDING_LINKS = 5;
-const HINT_PATTERN = /^[\w-]{12}$/;
-
-/** A link this browser requested: its hint, and the secret it is stored under. */
-type PendingLink = { hint: string; secret: string };
-
-/** The links in the cookie, newest first: `<hint>.<secret>`, joined by `~`. Anything else is dropped. */
-function readPending(value: string | undefined): PendingLink[] {
-  return (value ?? '')
-    .split('~')
-    .map((pair) => pair.split('.'))
-    .filter(([hint, secret, ...rest]) => HINT_PATTERN.test(hint) && TOKEN_PATTERN.test(secret ?? '') && !rest.length)
-    .slice(0, PENDING_LINKS)
-    .map(([hint, secret]) => ({ hint, secret }));
-}
-
-function writePending(links: PendingLink[]): string {
-  return links.map(({ hint, secret }) => `${hint}.${secret}`).join('~');
 }
 
 /**
@@ -143,7 +120,7 @@ export class MagicLinkService {
       // The links this browser requested before stay usable here, the oldest dropped past the cap.
       const hint = hintOf(token);
       const before = readPending(this.pendingCookie(this.scope.exchange()?.request)).filter((link) => link.hint !== hint);
-      cookie = this.txCookie(writePending([{ hint, secret: binding }, ...before].slice(0, PENDING_LINKS)), this.ttl / 1000);
+      cookie = this.txCookie(writePending([{ hint, secret: binding }, ...before].slice(0, PENDING_TRANSACTIONS)), this.ttl / 1000);
       this.setCookie(cookie);
     }
 
@@ -181,8 +158,8 @@ export class MagicLinkService {
     }
 
     let binding: string | undefined;
-    let pending: PendingLink[] = [];
-    let link: PendingLink | undefined;
+    let pending: PendingTransaction[] = [];
+    let link: PendingTransaction | undefined;
     if (this.bindToBrowser) {
       pending = readPending(this.pendingCookie(request ?? this.scope.exchange()?.request));
       // The hint names a link this browser requested; anyone holding the link can compute it, so it

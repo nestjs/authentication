@@ -1,3 +1,4 @@
+import type { PasskeyFailure } from '../interfaces/passkey.interface.js';
 import type { MfaState } from '../interfaces/authentication-result.interface.js';
 
 /**
@@ -132,6 +133,22 @@ export interface AuthenticationMagicLinkRefusedEvent {
 }
 
 /**
+ * An assertion signed nobody in. `reason` is the `PasskeyFailure`:
+ * `browser` is an assertion whose browser holds no transaction cookie for the
+ * challenge (answered elsewhere, or started by another site's page: nothing
+ * was consumed); `challenge`: unknown, used or expired; `credential`,
+ * `user`, `signature`, `counter` and the rest say what did not check out
+ * (`user` also covers a passkey of another user than the `userId` passed to
+ * `verifyAuthentication()`). `refused`: the assertion was good, but
+ * `PasskeyHandler.resolveUser()` returned `null`, or another account.
+ * `PasskeyService` answers all of them with `null`.
+ */
+export interface AuthenticationPasskeyRefusedEvent {
+  type: 'passkey-refused';
+  reason: PasskeyFailure;
+}
+
+/**
  * A request's session was valid, but recording its activity
  * (`SessionStore.touchSession()`) failed: a lock timeout, a read-only
  * replica, an outage. The request went on with the session as read, and
@@ -160,4 +177,5 @@ export type AuthenticationEvent =
   | AuthenticationPasswordResetEvent
   | AuthenticationEmailVerifiedEvent
   | AuthenticationMagicLinkRefusedEvent
+  | AuthenticationPasskeyRefusedEvent
   | AuthenticationSessionTouchFailedEvent;

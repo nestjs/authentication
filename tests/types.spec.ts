@@ -215,3 +215,13 @@ export class Routes {
 it('compiles', () => {
   expect(true).toBe(true);
 });
+
+// `passkey` takes the relying party; `bindToBrowser` and `cookie` have the magic link's meaning.
+export const passkeyOptions: AuthenticationModuleOptions = {
+  passkey: { rpId: 'example.com', rpName: 'App', origins: ['https://app.example.com'], bindToBrowser: false, cookie: { domain: 'example.com' } },
+};
+// @ts-expect-error `rpName` is required
+export const noRpName: AuthenticationModuleOptions = { passkey: { rpId: 'example.com', origins: [] } };
+export const passkeyRefused: AuthenticationEvent = { type: 'passkey-refused', reason: 'browser' };
+// @ts-expect-error a PasskeyFailure
+export const badReason: AuthenticationEvent = { type: 'passkey-refused', reason: 'nope' };

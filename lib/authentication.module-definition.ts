@@ -74,6 +74,7 @@ export const storageRequirements: Provider = {
         mfa: options.mfa !== undefined,
         // With their handlers: the registry refuses one without the other.
         magicLink: options.magicLink !== undefined,
+        passkey: options.passkey !== undefined,
         oidc: options.oidc !== undefined,
         passwordReset: options.passwordReset !== undefined,
         emailVerification: options.emailVerification !== undefined,
@@ -90,6 +91,7 @@ const KNOWN_OPTIONS = new Set<string>([
   'password',
   'mfa',
   'magicLink',
+  'passkey',
   'accessToken',
   'refreshToken',
   'oidc',
