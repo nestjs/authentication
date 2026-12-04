@@ -366,9 +366,12 @@ describe('the production guard', () => {
     const api = await start([AuthenticationModule.forRoot({ accessToken: { key: KEY } }), SqlModule], [Bearer]);
     await api.close();
 
-    // Magic links sign browsers in: sessions and pending links.
+    // Magic links keep pending links. The sessions they sign browsers in to are the session provider's to ask for.
     await expect(
       start([AuthenticationModule.forRoot({ magicLink: { url: 'https://example.com/magic' } }), SqlModule], [MagicLinks]),
+    ).rejects.toThrow('no store is registered for `magicLinks` (MagicLinkStore), and NODE_ENV');
+    await expect(
+      start([AuthenticationModule.forRoot({ magicLink: { url: 'https://example.com/magic' } }), SqlModule], [Sessions, MagicLinks]),
     ).rejects.toThrow('no store is registered for `sessions` (SessionStore) and `magicLinks` (MagicLinkStore), and NODE_ENV');
   });
 

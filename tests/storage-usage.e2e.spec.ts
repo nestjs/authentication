@@ -343,29 +343,38 @@ describe('the production guard and what the features read', () => {
         },
       },
       {
+        // The links alone: the session a link ends in is the session provider's to ask a store for.
         feature: 'magicLink',
         options: () => ({ handlers: { magicLink: new Links() }, options: { magicLink: { url: 'https://example.com/magic' } } }),
-        contracts: ['sessions', 'magicLinks'],
+        contracts: ['magicLinks'],
         flows: async (app) => {
           const links = app.get(MagicLinkService);
           // Outside HTTP: the browser's transaction cookie is passed by hand.
           const browser = (cookie?: string) => ({ request: { headers: { cookie: cookie?.split(';')[0] } } });
 
           const first = await links.create('u1@example.com');
-          expect(await links.consume(tokenOf(magicLinks), browser(first.cookie))).toMatchObject({ session: { userId: 'u1' } });
+          // No session provider, so no session store was asked for: signing a browser in fails at
+          // the first read of one, never in memory.
+          await expect(links.consume(tokenOf(magicLinks), browser(first.cookie))).rejects.toThrow(
+            'no store is registered for `sessions` (SessionStore), and NODE_ENV is "production"',
+          );
         },
       },
       {
-        // With the links it is an option of: `magicLink.code` adds the codes' own store to theirs.
+        // With the links it is an option of, and the access tokens a code is exchanged for:
+        // `magicLink.code` adds the codes' own store to theirs.
         feature: 'magicLinkCode',
-        options: () => ({ handlers: { magicLink: new Links() }, options: { magicLink: { url: 'https://example.com/magic', code: true } } }),
-        contracts: ['sessions', 'magicLinks', 'magicLinkCodes'],
+        options: () => ({
+          handlers: { magicLink: new Links() },
+          options: { accessToken: { key: KEY }, magicLink: { url: 'https://example.com/magic', code: true } },
+        }),
+        contracts: ['refreshTokens', 'magicLinks', 'magicLinkCodes'],
         flows: async (app) => {
           const links = app.get(MagicLinkService);
-          const browser = (cookie?: string) => ({ request: { headers: { cookie: cookie?.split(';')[0] } } });
+          const client = (cookie?: string) => ({ request: { headers: { cookie: cookie?.split(';')[0] } } });
 
           const first = await links.create('u1@example.com');
-          expect(await links.consumeCode('u1@example.com', magicCodes.at(-1)!, browser(first.cookie))).toMatchObject({ session: { userId: 'u1' } });
+          expect(await links.exchangeCode('u1@example.com', magicCodes.at(-1)!, client(first.cookie))).toMatchObject({ expiresIn: 900 });
         },
       },
       {
@@ -456,6 +465,58 @@ describe('the production guard and what the features read', () => {
         },
       },
     ];
+
+    it('magic links in a browser app: the session provider asks for the session store, and a link signs in', async () => {
+      const setup = (): Setup => ({
+        providers: [new Sessions()],
+        handlers: { magicLink: new Links() },
+        options: { magicLink: { url: 'https://example.com/magic' } },
+      });
+      const failure = start(setup(), storesFor(new World(), []));
+      expect(named(await failure.catch((error: unknown) => error))).toEqual(['sessions', 'magicLinks']);
+
+      const world = new World();
+      moduleRef = await start(setup(), storesFor(world, ['sessions', 'magicLinks']));
+      const links = moduleRef.get(MagicLinkService);
+      const first = await links.create('u1@example.com');
+      const browser = { request: { headers: { cookie: first.cookie?.split(';')[0] } } };
+      expect(await links.consume(tokenOf(magicLinks), browser)).toMatchObject({ session: { userId: 'u1' } });
+      expect([...world.touched].sort()).toEqual(['magicLinks', 'sessions']);
+    });
+
+    it('magic links in an app that only issues tokens: codes and handoffs need no session store', async () => {
+      const setup = (): Setup => ({
+        providers: [new Bearer()],
+        handlers: { magicLink: new Links() },
+        options: {
+          accessToken: { key: KEY },
+          magicLink: { url: 'https://example.com/magic', code: true },
+          handoff: { redirectUris: ['https://app.example.com/callback'] },
+        },
+      });
+      const stores: AuthenticationStorageContract[] = ['refreshTokens', 'magicLinks', 'magicLinkCodes', 'handoffs'];
+      const failure = start(setup(), storesFor(new World(), []));
+      expect(named(await failure.catch((error: unknown) => error))).toEqual(stores);
+
+      const world = new World();
+      moduleRef = await start(setup(), storesFor(world, stores));
+      const links = moduleRef.get(MagicLinkService);
+
+      // The code from the email, exchanged for tokens.
+      const asked = await links.create('u1@example.com');
+      const client = { request: { headers: { cookie: asked.cookie?.split(';')[0] } } };
+      expect(await links.exchangeCode('u1@example.com', magicCodes.at(-1)!, client)).toMatchObject({ expiresIn: 900 });
+
+      // The link, handed to the client that asked for it.
+      const verifier = 'v'.repeat(43);
+      const handoff = { redirectUri: 'https://app.example.com/callback', codeChallenge: sha256(verifier) };
+      await links.create('u1@example.com', { handoff });
+      const handed = await links.handOff(tokenOf(magicLinks), handoff);
+      const code = new URL(handed!.redirectUri).searchParams.get('code')!;
+      expect(await moduleRef.get(HandoffService).exchange(code, verifier)).toMatchObject({ expiresIn: 900 });
+
+      expect([...world.touched].sort()).toEqual([...stores].sort());
+    });
 
     it('lists every feature of the mapping', () => {
       expect(FEATURES.map(({ feature }) => feature).sort()).toEqual(Object.keys(CONTRACTS_BY_FEATURE).sort());
