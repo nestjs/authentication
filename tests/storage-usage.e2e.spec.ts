@@ -18,6 +18,8 @@ import {
   EmailVerificationHandler,
   EmailVerificationService,
   InMemoryEmailTokenStore,
+  HandoffService,
+  InMemoryHandoffStore,
   InMemoryMagicLinkCodeStore,
   InMemoryMagicLinkStore,
   InMemoryMfaStore,
@@ -47,6 +49,7 @@ import {
   type SessionRecord,
 } from '../lib/index.js';
 import { base32Decode, hotp, totpStep } from '../lib/mfa/otp.util.js';
+import { sha256 } from '../lib/utils/crypto.util.js';
 import { authenticationStoreContract } from '../lib/testing/index.js';
 import { MockOidcProvider } from './mock-oidc.js';
 import { Authenticator, ORIGIN, RP_ID } from './support/webauthn-authenticator.js';
@@ -66,7 +69,7 @@ class Sessions extends SessionCookieProvider<{ id: string }> {
 }
 
 const KEY = 's'.repeat(32);
-const CONTRACTS: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'oidcStates', 'passkeys', 'emailTokens'];
+const CONTRACTS: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'handoffs', 'oidcStates', 'passkeys', 'emailTokens'];
 
 /**
  * The database every instance of the app shares, as in-memory stores behind
@@ -79,6 +82,7 @@ class World {
   readonly mfa = this.track('mfa', new InMemoryMfaStore());
   readonly magicLinks = this.track('magicLinks', new InMemoryMagicLinkStore());
   readonly magicLinkCodes = this.track('magicLinkCodes', new InMemoryMagicLinkCodeStore());
+  readonly handoffs = this.track('handoffs', new InMemoryHandoffStore());
   readonly oidcStates = this.track('oidcStates', new InMemoryOidcStateStore());
   readonly passkeys = this.track('passkeys', new InMemoryPasskeyStore());
   readonly emailTokens = this.track('emailTokens', new InMemoryEmailTokenStore());
@@ -362,6 +366,19 @@ describe('the production guard and what the features read', () => {
 
           const first = await links.create('u1@example.com');
           expect(await links.consumeCode('u1@example.com', magicCodes.at(-1)!, browser(first.cookie))).toMatchObject({ session: { userId: 'u1' } });
+        },
+      },
+      {
+        // With the access tokens it ends in: `handoff` adds the codes' store to the refresh tokens'.
+        feature: 'handoff',
+        options: () => ({ options: { accessToken: { key: KEY }, handoff: { redirectUris: ['com.example.app:/callback'] } } }),
+        contracts: ['refreshTokens', 'handoffs'],
+        flows: async (app) => {
+          const handoffs = app.get(HandoffService);
+          const verifier = 'v'.repeat(43);
+          const { redirectUri } = await handoffs.start('u1', { redirectUri: 'com.example.app:/callback', codeChallenge: sha256(verifier) });
+          const code = new URL(redirectUri).searchParams.get('code')!;
+          expect(await handoffs.exchange(code, verifier)).toMatchObject({ expiresIn: 900 });
         },
       },
       {

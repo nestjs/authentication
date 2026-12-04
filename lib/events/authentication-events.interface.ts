@@ -169,6 +169,20 @@ export interface AuthenticationSessionTouchFailedEvent {
   error: unknown;
 }
 
+/**
+ * A handoff code came back and issued no tokens (`HandoffService.exchange()`
+ * answered `null`). `unknown`: malformed, used, or never issued. `expired`:
+ * past `handoff.ttl`. `verifier`: the PKCE verifier is not the one the
+ * sign-in started with, so whoever presented the code is not the client it
+ * was made for; the code is gone.
+ */
+export interface AuthenticationHandoffRefusedEvent {
+  type: 'handoff-refused';
+  reason: 'unknown' | 'expired' | 'verifier';
+  /** The user the code was made for, once it was looked up. */
+  userId?: string;
+}
+
 export type AuthenticationEvent =
   | AuthenticationSignInEvent
   | AuthenticationSignOutEvent
@@ -183,4 +197,5 @@ export type AuthenticationEvent =
   | AuthenticationEmailVerifiedEvent
   | AuthenticationMagicLinkRefusedEvent
   | AuthenticationPasskeyRefusedEvent
+  | AuthenticationHandoffRefusedEvent
   | AuthenticationSessionTouchFailedEvent;

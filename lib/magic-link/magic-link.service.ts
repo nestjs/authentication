@@ -15,6 +15,8 @@ import { defaultCookieName, readCookie, serializeCookie } from '../session/cooki
 import type { IssuedSession } from '../interfaces/session.interface.js';
 import { SignInService } from '../session/sign-in.service.js';
 import type { CreatedMagicLink, MagicLinkAccount, MagicLinkOptions, MagicLinkRequest } from '../interfaces/magic-link.interface.js';
+import { HandoffService } from '../handoff/handoff.service.js';
+import type { HandoffRedirect, HandoffRequest } from '../interfaces/handoff.interface.js';
 import type { MagicLinkCodeRecord } from '../interfaces/magic-link-code-store.interface.js';
 import type { MagicLinkRecord } from '../interfaces/magic-link-store.interface.js';
 import type { IssuedTokens, IssueTokensOptions } from '../interfaces/token.interface.js';
@@ -31,6 +33,16 @@ import { isMailableEmail, normalizeEmail } from '../account/email.util.js';
  */
 function linkId(token: string, binding: string | undefined): string {
   return sha256(binding === undefined ? token : `${token}.${binding}`);
+}
+
+/**
+ * What the store keys a link for a token client by (`create()` with
+ * `handoff`): its token and everything the client asked for, so the link is
+ * found only by `handOff()`, with the same redirect URI, challenge and
+ * state, and never by `consume()`: it cannot become a cookie session.
+ */
+function handoffLinkId(token: string, { redirectUri, codeChallenge, state }: HandoffRequest): string {
+  return sha256(`nestjs-authentication magic-link handoff ${token} ${codeChallenge} ${JSON.stringify([redirectUri, state ?? null])}`);
 }
 
 /** Which link a browser's cookie is for: a public hint, computable from the link. */
@@ -99,6 +111,14 @@ const SPENT = new Error('MagicLinkService: the code was spent by another request
  * taking the second factor in the same call. The code is stored hashed,
  * bound to the same cookie as its link, limited to `code.maxAttempts`
  * guesses, and spent together with the link: one email signs in once.
+ *
+ * With `handoff`, a link can end in a client that keeps tokens instead of a
+ * cookie session: `create(email, { handoff })` takes the client's redirect
+ * URI and PKCE challenge, and `handOff()`, called by the page the link
+ * opens, returns where to send the browser, with a one-time code the client
+ * exchanges through `HandoffService.exchange()`. Such a link is not bound
+ * to a browser (the mail is opened wherever the customer reads it): the
+ * client's PKCE verifier is what ties the sign-in to the app that asked.
  */
 @Injectable()
 export class MagicLinkService {
@@ -117,6 +137,7 @@ export class MagicLinkService {
     @Optional() private readonly adapterHost?: HttpAdapterHost,
     private readonly events: AuthenticationEvents = new AuthenticationEvents(),
     @Optional() private readonly tokens?: TokenService,
+    @Optional() private readonly handoffs?: HandoffService,
   ) {
     this.options = options?.magicLink;
     if (this.options) {
@@ -146,9 +167,22 @@ export class MagicLinkService {
    * gets the same answer, like `PasswordResetService.request()`. With
    * `magicLink.code`, the handler also gets a code, unless the address has
    * `code.maxPerEmail` of them pending already.
+   *
+   * With `handoff` (what a token client sent: its `redirectUri`, PKCE
+   * `codeChallenge` and `state`), the link is for that client: its URL
+   * carries them as `redirect_uri`, `code_challenge` and `state`, the page
+   * that opens it calls `handOff()` instead of `consume()`, and it sets no
+   * transaction cookie unless a code goes with it. A request the
+   * `handoff` options do not allow throws a `BadRequestException`.
    */
-  async create(email: string, { redirectTo }: { redirectTo?: string } = {}): Promise<CreatedMagicLink> {
+  async create(
+    email: string,
+    { redirectTo, handoff }: { redirectTo?: string; handoff?: HandoffRequest } = {},
+  ): Promise<CreatedMagicLink> {
     const { options, handler } = this.feature();
+    if (handoff) {
+      this.requireHandoffs().check(handoff);
+    }
     // The cookie binds the link to this browser: another site's page must not get one set here for
     // an address its author reads (login CSRF), whatever the request asks for.
     this.signIn.refuseCrossOrigin(this.scope.exchange()?.request);
@@ -162,9 +196,10 @@ export class MagicLinkService {
     }
 
     const token = randomToken();
-    const binding = this.bindToBrowser ? randomToken() : undefined;
-    const safe = safeRedirectPath(redirectTo);
-    const id = linkId(token, binding);
+    // A link for a token client opens wherever the mail is read: only its code, if any, is bound.
+    const binding = this.bindToBrowser && (!handoff || this.code) ? randomToken() : undefined;
+    const safe = handoff ? undefined : safeRedirectPath(redirectTo);
+    const id = handoff ? handoffLinkId(token, handoff) : linkId(token, binding);
     await this.storage.magicLinks.saveMagicLink({
       id,
       email: normalized,
@@ -205,6 +240,13 @@ export class MagicLinkService {
 
     const url = new URL(options.url);
     url.searchParams.set('token', token);
+    if (handoff) {
+      url.searchParams.set('redirect_uri', handoff.redirectUri);
+      url.searchParams.set('code_challenge', handoff.codeChallenge);
+      if (handoff.state !== undefined) {
+        url.searchParams.set('state', handoff.state);
+      }
+    }
     await handler.send({ email: normalized, url: url.toString(), expiresAt, ...(code && { code }) });
 
     return { expiresAt, ...(cookie && { cookie }) };
@@ -278,6 +320,49 @@ export class MagicLinkService {
 
     const issued = await this.signIn.signIn(user.id, { method: 'magic-link' });
     return { ...issued, redirectTo: record.redirectTo };
+  }
+
+  /**
+   * Hands the sign-in of a link made for a token client (`create()` with
+   * `handoff`) to that client: burns the token, asks
+   * `MagicLinkHandler.resolveUser()` for the user, and returns the client's
+   * redirect URI with a one-time code, where to send the browser. No session
+   * is created and no cookie is set; the client gets its tokens from
+   * `HandoffService.exchange()`, which is where a second factor is asked for.
+   *
+   * `request` is what the link's URL carries (`redirect_uri`,
+   * `code_challenge`, `state`), as the page read it: the link is found only
+   * with the values `create()` was given, so a page cannot send the code
+   * anywhere else. `null` for unknown, used or expired tokens, for a link
+   * that was not made for a handoff, and for addresses the handler refuses;
+   * a `request` the `handoff` options do not allow throws a
+   * `BadRequestException`, before the token is looked at.
+   */
+  async handOff(token: string, request: HandoffRequest): Promise<HandoffRedirect | null> {
+    const { handler } = this.feature();
+    const handoffs = this.requireHandoffs();
+    handoffs.check(request);
+    if (typeof token !== 'string' || !TOKEN_PATTERN.test(token)) {
+      return this.refuse('unknown');
+    }
+
+    const id = handoffLinkId(token, request);
+    const record = await this.storage.magicLinks.consumeMagicLink(id);
+    if (record && this.code) {
+      await this.storage.magicLinkCodes.deleteMagicLinkCode(codeIdOf(id));
+    }
+    if (!record) {
+      return this.refuse('unknown');
+    }
+    if (hasExpired(record.expiresAt, this.now())) {
+      return this.refuse('expired', record.email);
+    }
+    const user = await this.accountFor(handler, record.email);
+    if (!user) {
+      return this.refuse('refused', record.email);
+    }
+
+    return handoffs.start(user.id, request, { method: 'magic-link' });
   }
 
   /**
@@ -468,6 +553,13 @@ export class MagicLinkService {
       );
     }
     return normalizeEmail(user.email) === email ? user : null;
+  }
+
+  private requireHandoffs(): HandoffService {
+    if (!this.handoffs) {
+      throw new Error('MagicLinkService: no HandoffService to hand the sign-in to a token client with');
+    }
+    return this.handoffs;
   }
 
   /** The options and the handler; the module refuses to start with one and not the other. */

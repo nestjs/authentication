@@ -7,6 +7,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import {
   InMemoryEmailTokenStore,
+  InMemoryHandoffStore,
   InMemoryMagicLinkCodeStore,
   InMemoryMagicLinkStore,
   InMemoryMfaStore,
@@ -19,6 +20,8 @@ import {
   type EmailTokenPurpose,
   type EmailTokenRecord,
   type EmailTokenStore,
+  type HandoffRecord,
+  type HandoffStore,
   type MagicLinkCodeRecord,
   type MagicLinkCodeStore,
   type MagicLinkRecord,
@@ -37,13 +40,14 @@ const inMemory = (): AuthenticationStorageSources => ({
   mfa: new InMemoryMfaStore(),
   magicLinks: new InMemoryMagicLinkStore(),
   magicLinkCodes: new InMemoryMagicLinkCodeStore(),
+  handoffs: new InMemoryHandoffStore(),
   oidcStates: new InMemoryOidcStateStore(),
   passkeys: new InMemoryPasskeyStore(),
   emailTokens: new InMemoryEmailTokenStore(),
 });
 
-/** Every contract, passkeys and magic link codes included: they are not in the suite's default run. */
-const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'oidcStates', 'passkeys', 'emailTokens'];
+/** Every contract, the opt-in ones included: they are not in the suite's default run. */
+const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'handoffs', 'oidcStates', 'passkeys', 'emailTokens'];
 
 describe('the in-memory stores pass the contract suite', () => {
   for (const c of authenticationStoreContract(inMemory, { concurrent: true, maxPending: 10_000, contracts: ALL })) {
@@ -142,6 +146,18 @@ class ReadThenDeleteMagicLinkStore extends ReadThenDelete<MagicLinkRecord> imple
     this.put(record.id, { ...record }, record.createdAt.getTime(), (r) => r.expiresAt.getTime());
   }
   consumeMagicLink(id: string) {
+    return this.take(id);
+  }
+}
+
+class ReadThenDeleteHandoffStore extends ReadThenDelete<HandoffRecord> implements HandoffStore {
+  async saveHandoff(record: HandoffRecord) {
+    this.put(record.id, { ...record }, record.createdAt.getTime(), (r) => r.expiresAt.getTime());
+  }
+  async getHandoff(id: string) {
+    return this.entries.get(id);
+  }
+  consumeHandoff(id: string) {
     return this.take(id);
   }
 }
@@ -245,6 +261,7 @@ const naive = (): AuthenticationStorageSources => ({
   mfa: new ReadThenWriteMfaStore(),
   magicLinks: new ReadThenDeleteMagicLinkStore(),
   magicLinkCodes: new ReadThenWriteMagicLinkCodeStore(),
+  handoffs: new ReadThenDeleteHandoffStore(),
   oidcStates: new ReadThenDeleteOidcStateStore(),
   passkeys: new ReadThenDeletePasskeyStore(),
   emailTokens: new ReadThenDeleteEmailTokenStore(),
@@ -279,6 +296,7 @@ describe('the contract suite catches stores that read, then write', () => {
         'mfa: a burst of parallel guesses gets maxAttempts checks, not one per request (MfaService)',
         'magicLinks: hands a link out once under concurrency',
         'magicLinkCodes: gives each of several parallel guesses its own count, and holds the cap under parallel saves',
+        'handoffs: hands a handoff out once under concurrency',
         'oidcStates: hands a login out once under concurrency',
         'passkeys: hands a challenge out once under concurrency',
         'passkeys: of concurrent touchPasskey() calls, the stored counter ends at the highest one (what stops a replay of 6 after 6 and 5 race)',

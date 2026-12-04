@@ -29,6 +29,7 @@ import { AuthenticationRegistry, LOCK_REGISTRY } from '../services/authenticatio
 import { AuthenticationEvents } from '../events/authentication-events.service.js';
 import type { RefreshTokenRecord } from '../interfaces/refresh-token-store.interface.js';
 import { TokenService } from '../jwt/token.service.js';
+import type { HandoffRecord, HandoffStore } from '../interfaces/handoff-store.interface.js';
 import type { MagicLinkCodeRecord } from '../interfaces/magic-link-code-store.interface.js';
 import type { MagicLinkRecord, MagicLinkStore } from '../interfaces/magic-link-store.interface.js';
 import { MfaService } from '../mfa/mfa.service.js';
@@ -43,8 +44,8 @@ import { SignInService } from '../session/sign-in.service.js';
 
 export interface AuthenticationStoreContractOptions {
   /**
-   * The contracts to check, which `create()` must return. Default: the six every app has. `'passkeys'` and `'magicLinkCodes'` are checked only when listed
-   * (both features are opt-in, so a `create()` written before they existed still passes).
+   * The contracts to check, which `create()` must return. Default: the six every app has. `'passkeys'`, `'magicLinkCodes'` and `'handoffs'` are checked only
+   * when listed (the features are opt-in, so a `create()` written before they existed still passes).
    * An app that splits storage runs the suite once per provider:
    * `{ contracts: ['sessions'] }` for its Redis store, the rest for its SQL one.
    */
@@ -57,7 +58,7 @@ export interface AuthenticationStoreContractOptions {
    */
   concurrent?: boolean;
   /**
-   * The most pending magic links, magic link codes, OIDC logins, passkey challenges and email tokens your store
+   * The most pending magic links, magic link codes, handoffs, OIDC logins, passkey challenges and email tokens your store
    * keeps (per kind). When set, a case per kind saves `maxPending + 2` and
    * checks the two that expire first are gone: configure your store with a
    * small cap in the test.
@@ -76,9 +77,9 @@ export interface AuthenticationStoreContractCase {
 /** Stores on fresh state: `create()` is called once per case. */
 export type AuthenticationStoreFactory = () => AuthenticationStorageSources | Promise<AuthenticationStorageSources>;
 
-const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'oidcStates', 'passkeys', 'emailTokens'];
+const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'handoffs', 'oidcStates', 'passkeys', 'emailTokens'];
 /** Checked only when listed: the features they go with are opt-in. */
-const OPT_IN: AuthenticationStorageContract[] = ['passkeys', 'magicLinkCodes'];
+const OPT_IN: AuthenticationStorageContract[] = ['passkeys', 'magicLinkCodes', 'handoffs'];
 const SECRET = 'contract-suite-secret-of-at-least-32-bytes!';
 const T0 = 1_700_000_000_000;
 const at = (ms: number) => new Date(T0 + ms);
@@ -521,7 +522,7 @@ export function authenticationStoreContract(
   // ---------------------------------------------------------------- magic links, OIDC logins, email tokens
 
   const pending = <R, S>(
-    contract: 'magicLinks' | 'oidcStates' | 'passkeys' | 'emailTokens',
+    contract: 'magicLinks' | 'handoffs' | 'oidcStates' | 'passkeys' | 'emailTokens',
     kind: string,
     get: (sources: Required<AuthenticationStorageSources>) => S,
     make: (created: number, expires: number) => R,
@@ -665,6 +666,28 @@ export function authenticationStoreContract(
     },
     concurrent,
   );
+
+  // ---------------------------------------------------------------- handoffs
+
+  pending<HandoffRecord, HandoffStore>(
+    'handoffs',
+    'handoff',
+    (sources) => sources.handoffs,
+    (created, expires) => ({ id: id(), userId: uid(), codeChallenge: id(), createdAt: at(created), expiresAt: at(expires), ...(created % 2 === 0 && { method: 'magic-link' }) }),
+    (store, record) => store.saveHandoff(record),
+    (store, record) => store.consumeHandoff(record.id),
+  );
+
+  add('handoffs', 'reads a handoff without taking it', async ({ handoffs: store }) => {
+    const record: HandoffRecord = { id: id(), userId: uid(), codeChallenge: id(), method: 'magic-link', createdAt: at(0), expiresAt: at(300_000) };
+    await store.saveHandoff(record);
+
+    same(await store.getHandoff(id()), undefined, 'getHandoff() of an unknown id');
+    same(await store.getHandoff(record.id), record, 'getHandoff() returns the handoff as saved');
+    same(await store.getHandoff(record.id), record, '…and leaves it in place');
+    same(await store.consumeHandoff(record.id), record, 'consumeHandoff() still gets it');
+    same(await store.getHandoff(record.id), undefined, 'a consumed handoff is gone');
+  });
 
   pending<OidcTransaction, OidcStateStore>(
     'oidcStates',

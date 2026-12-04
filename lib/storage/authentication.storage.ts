@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InMemoryEmailTokenStore } from '../account/in-memory-email-token.store.js';
 import type { EmailTokenStore } from '../interfaces/email-token-store.interface.js';
+import { InMemoryHandoffStore } from '../handoff/in-memory-handoff.store.js';
+import type { HandoffStore } from '../interfaces/handoff-store.interface.js';
 import { InMemoryRefreshTokenStore } from '../jwt/in-memory-refresh-token.store.js';
 import type { RefreshTokenStore } from '../interfaces/refresh-token-store.interface.js';
 import { InMemoryMagicLinkCodeStore } from '../magic-link/in-memory-magic-link-code.store.js';
@@ -54,6 +56,8 @@ export const CONTRACTS_BY_FEATURE = {
   magicLink: ['sessions', 'magicLinks'],
   /** `magicLink.code`: the codes emailed with the links. */
   magicLinkCode: ['magicLinkCodes'],
+  /** `handoff`: the codes clients exchange; the tokens are `refreshToken`'s. */
+  handoff: ['handoffs'],
   /** `passkey`: the passkeys and the challenges in flight, then `SignInService.signIn()`. */
   passkey: ['sessions', 'passkeys'],
   /** `oidcAccountResolver`: logins in progress, the session that links an account, then `SignInService.signIn()`. */
@@ -145,6 +149,12 @@ export const STORAGE_CONTRACTS: Record<AuthenticationStorageContract, ContractSp
     holds: 'emailed sign-in codes',
     methods: ['saveMagicLinkCode', 'attemptMagicLinkCodes', 'deleteMagicLinkCode'],
     inMemory: () => new InMemoryMagicLinkCodeStore(),
+  },
+  handoffs: {
+    interfaceName: 'HandoffStore',
+    holds: 'sign-ins being handed to token clients',
+    methods: ['saveHandoff', 'getHandoff', 'consumeHandoff'],
+    inMemory: () => new InMemoryHandoffStore(),
   },
   oidcStates: {
     interfaceName: 'OidcStateStore',
@@ -271,6 +281,10 @@ export class AuthenticationStorage {
 
   get magicLinkCodes(): MagicLinkCodeStore {
     return this.source('magicLinkCodes') as MagicLinkCodeStore;
+  }
+
+  get handoffs(): HandoffStore {
+    return this.source('handoffs') as HandoffStore;
   }
   get oidcStates(): OidcStateStore {
     return this.source('oidcStates') as OidcStateStore;

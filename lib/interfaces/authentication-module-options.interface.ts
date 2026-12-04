@@ -1,5 +1,6 @@
 import type { EmailVerificationOptions } from './email-verification.interface.js';
 import type { PasswordResetOptions } from './password-reset.interface.js';
+import type { HandoffOptions } from './handoff.interface.js';
 import type { JwtSignerOptions } from './jwt-options.interface.js';
 import type { RefreshTokenOptions } from './refresh-token-options.interface.js';
 import type { MagicLinkOptions } from './magic-link.interface.js';
@@ -43,6 +44,11 @@ export interface AuthenticationModuleOptions {
    * accordingly ({@link IssuedTokens}).
    */
   refreshToken?: RefreshTokenOptions | false;
+  /**
+   * Enables `HandoffService`: a sign-in that ends in a browser continues in
+   * a client that keeps tokens. Needs `accessToken` and the `handoffs` store.
+   */
+  handoff?: HandoffOptions;
   /** Goes with a registered `OidcAccountResolver` (`'oidc'`): each fails at startup without the other. */
   oidc?: OidcOptions;
   /** Goes with a registered `PasswordResetHandler` (`'passwordReset'`): each fails at startup without the other. */

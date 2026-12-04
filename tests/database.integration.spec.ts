@@ -523,10 +523,11 @@ for (const target of targets) {
           storage.mfa,
           storage.magicLinks,
           storage.magicLinkCodes,
+          storage.handoffs,
           storage.oidcStates,
           storage.passkeys,
           storage.emailTokens,
-        ]).toEqual(Array(8).fill(store));
+        ]).toEqual(Array(9).fill(store));
       });
 
       // The contract inserts a duplicate id on purpose, and PGlite's socket server (one shared connection) does not survive the
@@ -540,9 +541,12 @@ for (const target of targets) {
         }
       });
 
-      it('passes the magic link code contract: each parallel guess gets its own count, and the cap per address holds', async () => {
+      it('passes the magic link code and handoff contracts: each parallel guess gets its own count, and a handoff is handed out once', async () => {
         const store = app.get(database.store);
-        const cases = authenticationStoreContract(() => ({ magicLinkCodes: store }), { contracts: ['magicLinkCodes'], concurrent: target.parallel });
+        const cases = authenticationStoreContract(() => ({ magicLinkCodes: store, handoffs: store }), {
+          contracts: ['magicLinkCodes', 'handoffs'],
+          concurrent: target.parallel,
+        });
         expect(cases.length).toBeGreaterThan(0);
         for (const contractCase of cases) {
           await contractCase.run();

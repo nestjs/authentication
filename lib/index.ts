@@ -36,6 +36,7 @@ export {
   AuthenticationEvents,
   type AuthenticationEmailVerifiedEvent,
   type AuthenticationEvent,
+  type AuthenticationHandoffRefusedEvent,
   type AuthenticationMagicLinkRefusedEvent,
   type AuthenticationPasskeyRefusedEvent,
   type AuthenticationMfaDisabledEvent,
@@ -84,6 +85,11 @@ export type {
   JwtClaims,
   JwtSignerOptions,
   JwtVerifierOptions,
+  HandoffOptions,
+  HandoffRecord,
+  HandoffRedirect,
+  HandoffRequest,
+  HandoffStore,
   MagicLink,
   MagicLinkAccount,
   MagicLinkCodeOptions,
@@ -168,6 +174,10 @@ export { MagicLinkHandler } from './magic-link/magic-link.handler.js';
 export { MagicLinkService } from './magic-link/magic-link.service.js';
 export { InMemoryMagicLinkStore } from './magic-link/in-memory-magic-link.store.js';
 export { InMemoryMagicLinkCodeStore } from './magic-link/in-memory-magic-link-code.store.js';
+
+// Handoff to token clients
+export { HandoffService } from './handoff/handoff.service.js';
+export { InMemoryHandoffStore } from './handoff/in-memory-handoff.store.js';
 
 // Passkeys
 export { PasskeyHandler } from './passkey/passkey.handler.js';

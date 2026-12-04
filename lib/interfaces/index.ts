@@ -8,6 +8,8 @@ export * from './authentication-storage.interface.js';
 export * from './duration.interface.js';
 export * from './email-token-store.interface.js';
 export * from './email-verification.interface.js';
+export * from './handoff-store.interface.js';
+export * from './handoff.interface.js';
 export * from './jwt-options.interface.js';
 export * from './jwt.interface.js';
 export * from './magic-link-code-store.interface.js';
