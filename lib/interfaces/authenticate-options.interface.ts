@@ -27,7 +27,11 @@ export interface AuthenticateOptions {
   providers?: ProviderClass[];
 }
 
-/** @internal What the guard reads: the class options, with the method's merged over them. */
+/**
+ * What the guard reads: the class options, with the method's merged over
+ * them. Not exported from the package, but the decorators' declarations
+ * name it, so it stays in the built declarations.
+ */
 export interface RouteAuthentication extends AuthenticateOptions {
   public?: boolean;
 }

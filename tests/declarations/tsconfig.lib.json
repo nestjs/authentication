@@ -1,0 +1,17 @@
+{
+  // Type-checks the built declarations themselves (`skipLibCheck` off), so a
+  // declaration that names something stripped as `@internal` fails here
+  // instead of in an application that checks its libraries. Run
+  // `npm run build` first.
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "strict": true,
+    "experimentalDecorators": true,
+    "noEmit": true,
+    "skipLibCheck": false,
+    "types": ["node"]
+  },
+  "files": ["../../dist/index.d.ts", "../../dist/testing/index.d.ts"]
+}

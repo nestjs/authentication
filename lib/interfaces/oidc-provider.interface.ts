@@ -22,7 +22,7 @@ export interface OAuthTokens {
   scope?: string;
 }
 
-export interface ProfileContext {
+export interface OidcProfileContext {
   provider: string;
   tokens: OAuthTokens;
   /** GET with the access token, JSON response. For extra API calls. */
@@ -56,5 +56,5 @@ export interface OidcProviderConfig {
    */
   authorizationParams?: Record<string, string>;
   /** `oauth2` only: builds the profile from the userinfo response. */
-  profile?(userinfo: any, context: ProfileContext): OidcProfile | Promise<OidcProfile>;
+  profile?(userinfo: any, context: OidcProfileContext): OidcProfile | Promise<OidcProfile>;
 }

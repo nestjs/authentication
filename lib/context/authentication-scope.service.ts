@@ -37,9 +37,10 @@ export function scopedResult(context: ExecutionContext): Scope['result'] | undef
 }
 
 /**
- * @internal The per-call scope behind `AuthenticationContext` and
- * `SignInService`: its own `AsyncLocalStorage`, opened around each handler
- * by `AuthenticationScopeInterceptor`.
+ * The per-call scope behind `AuthenticationContext` and `SignInService`:
+ * its own `AsyncLocalStorage`, opened around each handler by
+ * `AuthenticationScopeInterceptor`. Not exported from the package, but the
+ * services' constructors name it, so it stays in the built declarations; its methods do not.
  */
 @Injectable()
 export class AuthenticationScope {

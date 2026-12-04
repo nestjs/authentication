@@ -47,6 +47,7 @@ export {
   type AuthenticationPasswordResetRequestedEvent,
   type AuthenticationRecoveryCodesGeneratedEvent,
   type AuthenticationRefreshTokenReusedEvent,
+  type AuthenticationSessionTouchFailedEvent,
   type AuthenticationSignInEvent,
   type AuthenticationSignOutEvent,
 } from './events/index.js';
@@ -58,15 +59,20 @@ export type {
   ApiKeyRecord,
   ApiKeySession,
   AuthenticateOptions,
+  AuthenticatedSession,
+  AuthenticatedUser,
   AuthenticationErrorOptions,
   AuthenticationHandlerName,
   AuthenticationHandlers,
+  AuthenticationModuleExtras,
+  AuthenticationModuleForRootOptions,
   AuthenticationModuleOptions,
   AuthenticationOptionsFactory,
   AuthenticationResult,
   AuthenticationStorageContract,
   AuthenticationStorageRegisterOptions,
   AuthenticationStorageSources,
+  ClaimRules,
   CreatedMagicLink,
   CredentialProvider,
   Duration,
@@ -103,8 +109,10 @@ export type {
   MfaState,
   MfaStore,
   OAuthTokens,
+  OidcClientOptions,
   OidcOptions,
   OidcProfile,
+  OidcProfileContext,
   OidcProviderConfig,
   OidcRedirect,
   OidcRequest,
@@ -132,6 +140,7 @@ export type {
   PasswordResetOptions,
   PasswordResetResult,
   RefreshClaimsMapper,
+  RefreshTokenFailure,
   RefreshTokenMapOptions,
   RefreshTokenOptions,
   RefreshTokenRecord,
@@ -139,9 +148,11 @@ export type {
   RegisterHandlerOptions,
   RegisterProviderOptions,
   ResetPasswordOptions,
+  SecretEncryptionOptions,
   SessionExtra,
   SessionOptions,
   SessionRecord,
+  SessionRequest,
   SessionStore,
   SignInOptions,
   TokenPair,
@@ -150,6 +161,7 @@ export type {
 
 // Sessions
 export { SessionCookieProvider } from './session/session-cookie.provider.js';
+export type { CookieAttributes } from './session/cookies.util.js';
 export { InMemorySessionStore } from './session/in-memory-session.store.js';
 export { SessionService } from './session/session.service.js';
 export { SignInService } from './session/sign-in.service.js';
