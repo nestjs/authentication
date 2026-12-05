@@ -67,7 +67,7 @@
     "@nestjs/drizzle": "0.0.2",
     "@nestjs/graphql": "14.2.2",
     "@nestjs/idempotency": "1.0.0",
-    "@nestjs/mail": "0.0.2",
+    "@nestjs/mail": "1.0.0",
     "@nestjs/microservices": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
     "@nestjs/platform-fastify": "12.6.3",
