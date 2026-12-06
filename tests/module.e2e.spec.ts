@@ -295,6 +295,11 @@ describe('AuthenticationRegistry', () => {
       ).toThrow(
         "AuthenticationRegistry.registerHandler(): an object doesn't implement PasswordResetHandler for `passwordReset`: `hashPassword` is set, but not a method.",
       );
+      expect(() =>
+        registry.registerHandler('passwordReset', { findUser: () => null, send() {}, updatePassword() {}, validateNewPassword: true } as never),
+      ).toThrow(
+        "AuthenticationRegistry.registerHandler(): an object doesn't implement PasswordResetHandler for `passwordReset`: `validateNewPassword` is set, but not a method.",
+      );
       expect(() => registry.registerHandler('oidc', null as never)).toThrow('expected a OidcAccountResolver as `oidc`, got null.');
     });
 

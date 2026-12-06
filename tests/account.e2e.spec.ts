@@ -39,6 +39,7 @@ import {
   TokenService,
   type AuthenticationEvent,
   type EmailVerificationLink,
+  type PasswordResetAccount,
   type PasswordResetLink,
   type SessionRecord,
 } from '../lib/index.js';
@@ -548,6 +549,66 @@ describe('password reset with the handler’s own hashPassword()', () => {
 
       await expect(passwordResets.reset(token, 'new password')).resolves.toEqual({ userId: 'u1' });
       expect(stored).toEqual(['$argon2id$new password']);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('password reset with the handler’s validateNewPassword()', () => {
+  it('lets a handler refuse reusing the current password before revoking sessions', async () => {
+    const hasher = new PasswordHasher({ logN: 10 });
+    const initialHash = await hasher.hash('old password');
+    const rows = new Map([['u1', { id: 'u1', email: 'ada@example.com', passwordHash: initialHash as string | null }]]);
+    const links: PasswordResetLink[] = [];
+
+    @Injectable()
+    class NoReuseResetMailer extends PasswordResetHandler {
+      constructor(
+        private readonly passwordHasher: PasswordHasher,
+        registry: AuthenticationRegistry,
+      ) {
+        super();
+        registry.registerHandler('passwordReset', this);
+      }
+      findUser(email: string) {
+        return [...rows.values()].find((row) => row.email === email) ?? null;
+      }
+      send(link: PasswordResetLink) {
+        links.push(link);
+      }
+      async validateNewPassword(account: PasswordResetAccount, password: string) {
+        if (account.passwordHash && (await this.passwordHasher.verify(password, account.passwordHash))) {
+          throw new BadRequestException('New password must differ from your current password');
+        }
+      }
+      updatePassword(userId: string, passwordHash: string) {
+        rows.get(userId)!.passwordHash = passwordHash;
+      }
+    }
+    @Module({ providers: [NoReuseResetMailer] })
+    class NoReuseResetModule {}
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [NoReuseResetModule, AuthenticationModule.forRoot({ passwordReset: { url: 'https://app.test/reset' } })],
+    }).compile();
+    const app = await moduleRef.init();
+    try {
+      const passwordResets = app.get(PasswordResetService);
+      const sessions = app.get(SessionService);
+      const session = await sessions.create('u1');
+
+      passwordResets.request('ada@example.com');
+      await passwordResets.onModuleDestroy();
+      const token = new URL(links[0].url).searchParams.get('token')!;
+
+      await expect(passwordResets.reset(token, 'old password')).rejects.toThrow(BadRequestException);
+      await expect(sessions.validate(session.token)).resolves.toMatchObject({ userId: 'u1' });
+      expect(rows.get('u1')!.passwordHash).toBe(initialHash);
+
+      await expect(passwordResets.reset(token, 'fresh password')).resolves.toEqual({ userId: 'u1' });
+      await expect(sessions.validate(session.token)).resolves.toBeNull();
+      await expect(hasher.verify('fresh password', rows.get('u1')!.passwordHash!)).resolves.toBe(true);
     } finally {
       await app.close();
     }

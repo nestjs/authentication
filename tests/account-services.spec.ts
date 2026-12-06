@@ -3,7 +3,7 @@
  * link URLs, expiry boundaries, what each refusal leaves behind, purposes kept apart, and the
  * requests the module waits for on shutdown.
  */
-import { ForbiddenException, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { ExecutionContextHost } from '@nestjs/core/internal';
 import {
   AuthenticationEvents,
@@ -223,10 +223,19 @@ class Accounts extends PasswordResetHandler {
 function resetWith({
   withVerification = false,
   ttl,
+  validateNewPassword,
   hashPassword,
-}: { withVerification?: boolean; ttl?: string; hashPassword?: (password: string) => unknown } = {}) {
+}: {
+  withVerification?: boolean;
+  ttl?: string;
+  validateNewPassword?: (account: PasswordResetAccount, password: string) => unknown;
+  hashPassword?: (password: string) => unknown;
+} = {}) {
   let clock = T0;
   const accounts = new Accounts();
+  if (validateNewPassword) {
+    accounts.validateNewPassword = validateNewPassword as PasswordResetHandler['validateNewPassword'];
+  }
   if (hashPassword) {
     accounts.hashPassword = hashPassword as PasswordResetHandler['hashPassword'];
   }
@@ -455,6 +464,67 @@ describe('PasswordResetService', () => {
       hashPassword = (password) => `$argon2id$${password}`;
       await expect(service.reset(token, 'new password'), outcome).resolves.toEqual({ userId: 'u1' });
       expect(accounts.rows.get('u1')!.passwordHash, outcome).toBe('$argon2id$new password');
+    }
+  });
+
+  it('calls validateNewPassword() before hashing or ending sign-ins, and keeps the password, sign-ins and link when it throws', async () => {
+    const validated: [PasswordResetAccount, string][] = [];
+    const outcomes: [string, (account: PasswordResetAccount, password: string) => unknown][] = [
+      [
+        'a synchronous throw',
+        (account, password) => {
+          validated.push([account, password]);
+          if (account.passwordHash === `$hash$${password}`) {
+            throw new BadRequestException('Cannot reuse current password');
+          }
+        },
+      ],
+      [
+        'an async rejection',
+        async (account, password) => {
+          validated.push([account, password]);
+          if (account.passwordHash === `$hash$${password}`) {
+            throw new BadRequestException('Cannot reuse current password');
+          }
+        },
+      ],
+    ];
+
+    for (const [outcome, check] of outcomes) {
+      validated.length = 0;
+      const hashCalls: string[] = [];
+      const { service, accounts, sessions, seen, linkFor } = resetWith({
+        validateNewPassword: check,
+        hashPassword: (password) => {
+          hashCalls.push(password);
+          return `$hash$${password}`;
+        },
+      });
+      accounts.rows.set('u1', { id: 'u1', email: 'ada@example.com', passwordHash: '$hash$current password' });
+      const laptop = await sessions.create('u1');
+      const updates = vi.spyOn(accounts, 'updatePassword');
+      const token = await linkFor('ada@example.com');
+
+      // An unknown or stale token never reaches validateNewPassword().
+      await expect(service.reset('A'.repeat(43), 'current password'), outcome).resolves.toBeNull();
+      expect(validated, outcome).toEqual([]);
+
+      // Refusing a reused password leaves the hash, the active session and the link untouched.
+      await expect(service.reset(token, 'current password'), outcome).rejects.toThrow(BadRequestException);
+      expect(validated, outcome).toEqual([
+        [{ id: 'u1', email: 'ada@example.com', passwordHash: '$hash$current password' }, 'current password'],
+      ]);
+      expect(hashCalls, outcome).toEqual([]);
+      expect(updates, outcome).not.toHaveBeenCalled();
+      expect(accounts.rows.get('u1')!.passwordHash, outcome).toBe('$hash$current password');
+      await expect(sessions.validate(laptop.token), outcome).resolves.toMatchObject({ userId: 'u1' });
+      expect(seen.filter((event) => event.type === 'password-reset'), outcome).toEqual([]);
+
+      // Choosing a different password with the same link then succeeds (without NFKC normalization).
+      await expect(service.reset(token, 'ﬁne new password'), outcome).resolves.toEqual({ userId: 'u1' });
+      expect(validated.at(-1)?.[1], outcome).toBe('ﬁne new password');
+      expect(accounts.rows.get('u1')!.passwordHash, outcome).toBe('$hash$ﬁne new password');
+      await expect(sessions.validate(laptop.token), outcome).resolves.toBeNull();
     }
   });
 

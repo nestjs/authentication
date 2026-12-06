@@ -103,8 +103,9 @@ export class PasswordResetService implements OnModuleDestroy {
    * `ForbiddenException` first, as `SignInService.signIn()` does, so the link
    * and the password stay as they were. Without `signIn`, the origin is not
    * checked. When a step throws before the new password is stored (the
-   * lookup, the hash, ending sign-ins, `updatePassword()`), the link works
-   * again until it expires, and the error is rethrown.
+   * lookup, `validateNewPassword()`, the hash, ending sign-ins,
+   * `updatePassword()`), the link works again until it expires, and the
+   * error is rethrown.
    */
   async reset(token: string, password: string, { signIn = false }: ResetPasswordOptions = {}): Promise<PasswordResetResult | null> {
     const { handler } = this.feature();
@@ -198,6 +199,7 @@ export class PasswordResetService implements OnModuleDestroy {
       return null;
     }
 
+    await handler.validateNewPassword?.(account, password);
     const passwordHash = await this.hash(handler, password);
     // Sign-ins end before the new password is stored, so a store that fails leaves the old password
     // without its sessions rather than the new one next to them; and again after, for any sign-in
