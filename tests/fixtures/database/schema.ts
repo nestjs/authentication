@@ -1,5 +1,6 @@
 // The store's Drizzle tables. drizzle-kit generates the migrations from this file.
 import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
+import type { MagicLinkCodePurpose } from '../../../lib/index.js';
 
 const at = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 
@@ -94,6 +95,7 @@ export const magicLinkCodes = pgTable(
     key: text('key').notNull(),
     hash: text('hash').notNull(),
     linkId: text('link_id').notNull(),
+    purpose: text('purpose').$type<MagicLinkCodePurpose>().notNull().default('sign-in'),
     email: text('email').notNull(),
     attempts: integer('attempts').notNull(),
     createdAt: at('created_at').notNull(),
@@ -101,7 +103,7 @@ export const magicLinkCodes = pgTable(
   },
   (table) => [
     index('magic_link_codes_key_idx').on(table.key),
-    index('magic_link_codes_email_idx').on(table.email),
+    index('magic_link_codes_email_purpose_idx').on(table.email, table.purpose),
     index('magic_link_codes_expires_at_idx').on(table.expiresAt),
   ],
 );

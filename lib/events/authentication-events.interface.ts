@@ -106,6 +106,25 @@ export interface AuthenticationPasswordResetEvent {
   userId: string;
 }
 
+/**
+ * A password reset code (`passwordReset.code`) set no password.
+ * `not-this-browser`: the browser or client holds no transaction cookie (see
+ * `passwordReset.bindToBrowser`), and `resetWithCode()` threw a
+ * `PasswordResetError`. The others are its `null`: `unknown`: malformed, or
+ * no code pending for the address here, or the code's link was used
+ * already; `expired`: past `passwordReset.ttl`; `code`: a wrong code;
+ * `locked`: every pending code of the address used up its guesses
+ * (`code.maxAttempts`); `refused`: the account is gone, or changed its
+ * address or password since the code was sent. Many `code` and `locked`
+ * from one source is someone guessing.
+ */
+export interface AuthenticationPasswordResetRefusedEvent {
+  type: 'password-reset-refused';
+  reason: 'not-this-browser' | 'unknown' | 'expired' | 'refused' | 'code' | 'locked';
+  /** The address asked with, once codes were found for it, or the address of the code that matched. */
+  email?: string;
+}
+
 /** A verification link proved the user's address. */
 export interface AuthenticationEmailVerifiedEvent {
   type: 'email-verified';
@@ -194,6 +213,7 @@ export type AuthenticationEvent =
   | AuthenticationRefreshTokenReusedEvent
   | AuthenticationPasswordResetRequestedEvent
   | AuthenticationPasswordResetEvent
+  | AuthenticationPasswordResetRefusedEvent
   | AuthenticationEmailVerifiedEvent
   | AuthenticationMagicLinkRefusedEvent
   | AuthenticationPasskeyRefusedEvent
