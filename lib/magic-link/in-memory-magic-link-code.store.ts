@@ -15,23 +15,31 @@ export class InMemoryMagicLinkCodeStore implements MagicLinkCodeStore {
   /** The ids of each address's codes per purpose, and of each key's: what the cap counts, and what a guess finds. */
   private readonly byEmail = new Map<string, Set<string>>();
   private readonly byKey = new Map<string, Set<string>>();
+  /**
+   * Sign-in and reset codes live for different times, and a code given back
+   * is saved again, so insertion order is not expiry order: the codes are
+   * also kept in a min-heap by expiry, which finds the next to go in
+   * O(log n). Deleting a code leaves its entry behind; entries whose code is
+   * gone are skipped when they reach the top.
+   */
+  private readonly expiries = new ExpiryHeap();
 
   async saveMagicLinkCode(record: MagicLinkCodeRecord, maxPerEmail: number) {
     const now = record.createdAt.getTime();
-    // Sign-in and reset codes live for different times, and a code given
-    // back is saved again: insertion order is not expiry order, so look at
-    // every entry (at most MAX_PENDING).
-    for (const [id, code] of this.codes) {
-      if (code.expiresAt.getTime() <= now) {
-        this.remove(id);
-      }
+    for (let next = this.expiries.peek(); next && next.expiresAt <= now; next = this.expiries.peek()) {
+      this.expiries.pop();
+      this.removeIfExpiring(next);
     }
 
     this.codes.set(record.id, { ...record });
     this.index(this.byEmail, capOf(record)).add(record.id);
     this.index(this.byKey, record.key).add(record.id);
+    this.expiries.push({ expiresAt: record.expiresAt.getTime(), id: record.id });
     if (this.codes.size > MAX_PENDING) {
-      this.remove(this.soonestExpiring(record.id)!);
+      this.dropSoonestExpiring(record.id);
+    }
+    if (this.expiries.size > 2 * this.codes.size + 1024) {
+      this.expiries.rebuild([...this.codes.values()].map(({ id, expiresAt }) => ({ id, expiresAt: expiresAt.getTime() })));
     }
 
     if ((this.byEmail.get(capOf(record))?.size ?? 0) > maxPerEmail) {
@@ -55,15 +63,26 @@ export class InMemoryMagicLinkCodeStore implements MagicLinkCodeStore {
     this.remove(id);
   }
 
-  /** The pending code, other than `except`, that expires first. */
-  private soonestExpiring(except: string): string | undefined {
-    let soonest: MagicLinkCodeRecord | undefined;
-    for (const code of this.codes.values()) {
-      if (code.id !== except && (!soonest || code.expiresAt < soonest.expiresAt)) {
-        soonest = code;
+  /** Drops the pending code, other than `except`, that expires first. */
+  private dropSoonestExpiring(except: string) {
+    const kept: Expiry[] = [];
+    for (let next = this.expiries.pop(); next; next = this.expiries.pop()) {
+      if (next.id === except) {
+        kept.push(next);
+      } else if (this.removeIfExpiring(next)) {
+        break;
       }
     }
-    return soonest?.id;
+    kept.forEach((entry) => this.expiries.push(entry));
+  }
+
+  /** Removes the code an entry points to, if it is still there with that expiry: false for a leftover entry. */
+  private removeIfExpiring({ id, expiresAt }: Expiry): boolean {
+    if (this.codes.get(id)?.expiresAt.getTime() !== expiresAt) {
+      return false;
+    }
+    this.remove(id);
+    return true;
   }
 
   private index(map: Map<string, Set<string>>, value: string): Set<string> {
@@ -90,6 +109,77 @@ export class InMemoryMagicLinkCodeStore implements MagicLinkCodeStore {
         map.delete(value);
       }
     }
+  }
+}
+
+interface Expiry {
+  expiresAt: number;
+  id: string;
+}
+
+/** A binary min-heap of expiries, soonest first. */
+class ExpiryHeap {
+  private entries: Expiry[] = [];
+
+  get size() {
+    return this.entries.length;
+  }
+
+  peek(): Expiry | undefined {
+    return this.entries[0];
+  }
+
+  push(entry: Expiry) {
+    const entries = this.entries;
+    let i = entries.push(entry) - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (entries[parent].expiresAt <= entry.expiresAt) {
+        break;
+      }
+      entries[i] = entries[parent];
+      i = parent;
+    }
+    entries[i] = entry;
+  }
+
+  pop(): Expiry | undefined {
+    const entries = this.entries;
+    const top = entries[0];
+    const last = entries.pop();
+    if (entries.length && last) {
+      entries[0] = last;
+      this.siftDown(0);
+    }
+    return top;
+  }
+
+  /** Replaces the entries, in O(n). */
+  rebuild(entries: Expiry[]) {
+    this.entries = entries;
+    for (let i = (entries.length >> 1) - 1; i >= 0; i--) {
+      this.siftDown(i);
+    }
+  }
+
+  private siftDown(i: number) {
+    const entries = this.entries;
+    const entry = entries[i];
+    for (;;) {
+      let child = 2 * i + 1;
+      if (child >= entries.length) {
+        break;
+      }
+      if (child + 1 < entries.length && entries[child + 1].expiresAt < entries[child].expiresAt) {
+        child++;
+      }
+      if (entries[child].expiresAt >= entry.expiresAt) {
+        break;
+      }
+      entries[i] = entries[child];
+      i = child;
+    }
+    entries[i] = entry;
   }
 }
 
