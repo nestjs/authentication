@@ -172,7 +172,7 @@ class ReadThenWriteMagicLinkCodeStore implements MagicLinkCodeStore {
         this.codes.delete(id);
       }
     }
-    const before = [...this.codes.values()].filter((code) => code.email === record.email).length;
+    const before = [...this.codes.values()].filter((code) => code.email === record.email && code.purpose === record.purpose).length;
     await tick();
     if (before >= maxPerEmail) {
       return false;

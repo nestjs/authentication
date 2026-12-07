@@ -242,6 +242,7 @@ describe('the production guard and what the features read', () => {
   describe('the contracts each feature uses', () => {
     const magicLinks: string[] = [];
     const resetLinks: string[] = [];
+    const resetCodes: (string | undefined)[] = [];
     const verificationLinks: string[] = [];
     const tokenOf = (links: string[]) => new URL(links.at(-1)!).searchParams.get('token')!;
 
@@ -259,8 +260,9 @@ describe('the production guard and what the features read', () => {
       findUser(email: string) {
         return { id: email.split('@')[0]!, email, passwordHash: null };
       }
-      send({ url }: { url: string }) {
+      send({ url, code }: { url: string; code?: string }) {
         resetLinks.push(url);
+        resetCodes.push(code);
       }
       updatePassword() {}
     }
@@ -449,6 +451,22 @@ describe('the production guard and what the features read', () => {
           const result = await resets.reset(tokenOf(resetLinks), 'a new password', { signIn: true });
           expect(result?.signedIn?.session).toMatchObject({ userId: 'u2' });
           expect(result?.signedIn?.session.mfa).toBeUndefined();
+        },
+      },
+      {
+        // Outside HTTP there is no cookie to bind the code to: `bindToBrowser: false`.
+        feature: 'passwordResetCode',
+        options: () => ({
+          handlers: { passwordReset: new Resets() },
+          options: { passwordReset: { url: 'https://example.com/reset', code: true, bindToBrowser: false }, password: { logN: 10 } },
+        }),
+        contracts: ['sessions', 'magicLinkCodes', 'emailTokens'],
+        flows: async (app) => {
+          const resets = app.get(PasswordResetService);
+
+          resets.request('u1@example.com');
+          await resets.onModuleDestroy();
+          expect(await resets.resetWithCode('u1@example.com', resetCodes.at(-1)!, 'a new password')).toEqual({ userId: 'u1' });
         },
       },
       {
