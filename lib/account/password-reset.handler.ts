@@ -18,6 +18,16 @@ export abstract class PasswordResetHandler {
   /** Stores the new password's hash: from `hashPassword()` when the handler has it, else from `PasswordHasher`. */
   abstract updatePassword(userId: string, passwordHash: string): void | Promise<void>;
   /**
+   * Optional: checks the new password against the account (for example, to
+   * refuse reusing `account.passwordHash` or a recent password) before the
+   * password is hashed or any sign-in is ended. Called with the `account`
+   * `findUser()` returned and the `password` as typed, without Unicode
+   * normalization, once the reset link and its fingerprint match. When it
+   * throws (for example, `BadRequestException`), the password, the sign-ins
+   * and the link stay as they were.
+   */
+  validateNewPassword?(account: PasswordResetAccount, password: string): void | Promise<void>;
+  /**
    * Optional: hashes the new password, for an app that stores another
    * format than `PasswordHasher`'s scrypt (argon2, bcrypt). Called with the
    * password as typed, without Unicode normalization, and only for one

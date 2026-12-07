@@ -30,7 +30,7 @@ const HANDLERS: Record<AuthenticationHandlerName, HandlerSpec> = {
   passwordReset: {
     className: 'PasswordResetHandler',
     methods: ['findUser', 'send', 'updatePassword'],
-    optional: ['hashPassword'],
+    optional: ['validateNewPassword', 'hashPassword'],
     option: "passwordReset: { url: 'https://app.example.com/reset-password' }",
   },
   magicLink: {
