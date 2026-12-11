@@ -79,6 +79,7 @@ export const storageRequirements: Provider = {
         passkey: options.passkey !== undefined,
         oidc: options.oidc !== undefined,
         passwordReset: options.passwordReset !== undefined,
+        passwordResetCode: !!options.passwordReset?.code,
         emailVerification: options.emailVerification !== undefined,
       };
 

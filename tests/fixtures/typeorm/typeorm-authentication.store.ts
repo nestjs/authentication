@@ -277,7 +277,7 @@ export class TypeOrmAuthenticationStore
     // and all those saved before it, so parallel requests cannot all slip under the cap.
     await this.manager.insert(MagicLinkCodeEntity, record);
     await this.trim(MagicLinkCodeEntity, record.createdAt);
-    if ((await this.manager.countBy(MagicLinkCodeEntity, { email: record.email })) <= maxPerEmail) return true;
+    if ((await this.manager.countBy(MagicLinkCodeEntity, { email: record.email, purpose: record.purpose })) <= maxPerEmail) return true;
     await this.manager.delete(MagicLinkCodeEntity, { id: record.id });
     return false;
   }

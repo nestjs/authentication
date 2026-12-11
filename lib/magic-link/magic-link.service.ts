@@ -1,4 +1,3 @@
-import { randomInt } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { firstHeader } from '../utils/auth-state.util.js';
@@ -10,7 +9,8 @@ import { TOKEN_PATTERN, randomToken, safeEqual, safeRedirectPath, sha256 } from 
 import { durationOr, hasExpired } from '../utils/duration.util.js';
 import { AuthenticationEvents } from '../events/authentication-events.service.js';
 import type { AuthenticationMagicLinkRefusedEvent } from '../events/authentication-events.interface.js';
-import { requireIntegerOption, requireUrlOption } from '../utils/options.util.js';
+import { requireUrlOption } from '../utils/options.util.js';
+import { codeDigits, emailCodeSettings, randomCode, type EmailCodeSettings } from '../utils/email-code.util.js';
 import { defaultCookieName, readCookie, serializeCookie } from '../session/cookies.util.js';
 import type { IssuedSession } from '../interfaces/session.interface.js';
 import { SignInService } from '../session/sign-in.service.js';
@@ -66,13 +66,6 @@ function codeMaterial(email: string, binding: string | undefined): string {
     : `nestjs-authentication magic-link bound code ${binding} ${email}`;
 }
 
-/** `length` random digits, leading zeros kept. */
-function randomCode(length: number): string {
-  return randomInt(0, 10 ** length)
-    .toString()
-    .padStart(length, '0');
-}
-
 /** A code that checked out, and the browser's transaction it came with. */
 interface FoundCode {
   record: MagicLinkCodeRecord;
@@ -126,7 +119,7 @@ export class MagicLinkService {
   private readonly ttl: number;
   private readonly bindToBrowser: boolean;
   private readonly txCookieName: string;
-  private readonly code?: Required<MagicLinkCodeSettings>;
+  private readonly code?: EmailCodeSettings;
 
   constructor(
     private readonly storage: AuthenticationStorage,
@@ -143,13 +136,7 @@ export class MagicLinkService {
     if (this.options) {
       requireUrlOption(this.options.url, 'magicLink.url', 'the page that receives the link');
     }
-    if (this.options?.code) {
-      const { length, maxAttempts, maxPerEmail }: MagicLinkCodeSettings = this.options.code === true ? {} : this.options.code;
-      requireIntegerOption(length, 'magicLink.code.length', { min: 6, max: 10 });
-      requireIntegerOption(maxAttempts, 'magicLink.code.maxAttempts', { min: 1 });
-      requireIntegerOption(maxPerEmail, 'magicLink.code.maxPerEmail', { min: 1 });
-      this.code = { length: length ?? 6, maxAttempts: maxAttempts ?? 5, maxPerEmail: maxPerEmail ?? 3 };
-    }
+    this.code = emailCodeSettings(this.options?.code, 'magicLink.code');
     this.ttl = durationOr(this.options?.ttl, '15m');
     this.bindToBrowser = this.options?.bindToBrowser !== false;
     this.txCookieName = defaultCookieName('magic_link_tx', this.options?.cookie);
@@ -218,6 +205,7 @@ export class MagicLinkService {
           key: sha256(material),
           hash: sha256(`${material} ${candidate}`),
           linkId: id,
+          purpose: 'sign-in',
           email: normalized,
           attempts: 0,
           createdAt: new Date(now),
@@ -467,9 +455,9 @@ export class MagicLinkService {
       throw new Error('MagicLinkService: codes are not enabled. Set `magicLink.code` in the AuthenticationModule options.');
     }
     const normalized = typeof email === 'string' ? normalizeEmail(email) : '';
-    const digits = typeof code === 'string' ? code.replace(/[\s-]/g, '') : '';
+    const digits = codeDigits(code, this.code.length);
     // Not a guess: nothing a code could be, so nothing is counted.
-    if (!isMailableEmail(normalized) || digits.length !== this.code.length || !/^\d+$/.test(digits)) {
+    if (!isMailableEmail(normalized) || !digits) {
       return this.refuse('unknown');
     }
 
@@ -602,5 +590,3 @@ export class MagicLinkService {
     return this.options?.now?.() ?? Date.now();
   }
 }
-
-type MagicLinkCodeSettings = Exclude<MagicLinkOptions['code'], boolean | undefined>;
