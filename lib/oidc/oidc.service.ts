@@ -140,7 +140,8 @@ export class OidcService {
    * Completes a login on the callback route, and returns where to send the
    * browser: the login's `redirectTo`, else `redirectAfterLogin`. A sign-in
    * goes through `SignInService`, which sets the session cookie on the
-   * response; the transaction cookie is cleared.
+   * response; the transaction cookie is cleared. `mfaRequired` says whether
+   * the new session still needs a second factor.
    */
   async finish(provider: string, query: Record<string, unknown>, { request }: { request?: OidcRequest } = {}): Promise<OidcRedirect> {
     const { options, resolver } = this.feature();
@@ -179,7 +180,7 @@ export class OidcService {
         throw new ForbiddenException('account not linked');
       }
 
-      return this.redirect(exchange?.response, location, [this.txCookie('', 0)]);
+      return { ...this.redirect(exchange?.response, location, [this.txCookie('', 0)]), mfaRequired: false };
     }
 
     const user = await resolver.resolveUser(result.profile, result.tokens, {});
@@ -190,7 +191,7 @@ export class OidcService {
     const issued = await this.signIn.signIn(user.id, { method: `oidc:${provider}` });
     // `signIn()` set the session cookie on the response itself; the caller outside HTTP needs it too.
     const { url } = this.redirect(exchange?.response, location, [this.txCookie('', 0)]);
-    return { url, cookies: [issued.cookie, this.txCookie('', 0)] };
+    return { url, cookies: [issued.cookie, this.txCookie('', 0)], mfaRequired: issued.session.mfa === 'pending' };
   }
 
   /** Sets the cookies (and `no-store`) on the HTTP response, if there is one. */
