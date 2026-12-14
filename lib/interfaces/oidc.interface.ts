@@ -98,6 +98,12 @@ export type OidcRequest = { headers: Record<string, string | string[] | undefine
 export interface OidcRedirect {
   url: string;
   cookies: string[];
+  /**
+   * From `finish()`: whether the session it started still needs a second
+   * factor (`mfa: 'pending'`). Send the browser to your MFA step then,
+   * instead of `url`.
+   */
+  mfaRequired?: boolean;
 }
 
 export interface OidcStartOptions {

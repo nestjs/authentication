@@ -720,7 +720,8 @@ describe('OidcService', () => {
     const store = new InMemoryOidcStateStore();
     const storage = storageWith({ oidcStates: store });
     const sessions = new SessionService(storage, {});
-    const signIn = new SignInService(sessions, new MfaService(storage, {}), new TokenService(storage, {}));
+    const mfa = new MfaService(storage, {});
+    const signIn = new SignInService(sessions, mfa, new TokenService(storage, {}));
 
     const resolver = new (class extends OidcAccountResolver {
       resolveUser() {
@@ -732,7 +733,7 @@ describe('OidcService', () => {
     const options = { oidc: { callbackUrl: 'https://app.test/auth/oidc/:provider/callback', providers, ...oidc } };
     const service = new OidcService(storage, registryWith(options, { oidc: resolver }), signIn, sessions, options);
 
-    return { store, service };
+    return { store, service, mfa };
   }
 
   it('names the transaction cookie __Host-oidc_tx when it is Secure, so no subdomain can plant one', async () => {
@@ -751,6 +752,20 @@ describe('OidcService', () => {
       expect.stringMatching(/^__Host-sid=[\w-]{43}; Max-Age=\d+; Path=\/; HttpOnly; Secure; SameSite=Lax$/),
       expect.stringMatching(/^__Host-oidc_tx=; Max-Age=0; /),
     ]);
+  });
+
+  it('says whether the session it started still needs a second factor', async () => {
+    const { service, mfa } = setup();
+    const signIn = async () => {
+      const login = await service.start('mock', { request: { method: 'GET', headers: {} } });
+      const code = idp.approve(login.url, { sub: 'alice-sub' });
+      const request = { method: 'GET', headers: { cookie: login.cookies[0].split(';')[0] } };
+      return service.finish('mock', { state: new URL(login.url).searchParams.get('state'), code }, { request });
+    };
+
+    expect((await signIn()).mfaRequired).toBe(false);
+    vi.spyOn(mfa, 'isEnrolled').mockResolvedValue(true);
+    expect((await signIn()).mfaRequired).toBe(true);
   });
 
   it('expires logins by the configured clock', async () => {
