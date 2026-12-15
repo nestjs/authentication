@@ -441,6 +441,39 @@ describe('PasskeyService', () => {
     ).not.toBeNull();
   });
 
+  it('registers and signs in from a listed Android app, and refuses another one', async () => {
+    const app = `android:apk-key-hash:${randomBytes(32).toString('base64url')}`;
+    const other = `android:apk-key-hash:${randomBytes(32).toString('base64url')}`;
+    const { service, user } = setup({ origins: [ORIGIN, app] });
+    const authenticator = new Authenticator('ES256');
+
+    const refused = await service.registrationOptions(user);
+    expect(
+      await reason(
+        service.verifyRegistration(
+          user.id,
+          authenticator.register(refused.challenge, { origin: other }),
+        ),
+      ),
+    ).toBe('origin');
+
+    const options = await service.registrationOptions(user);
+    await service.verifyRegistration(
+      user.id,
+      authenticator.register(options.challenge, { origin: app }),
+    );
+    const assert = async (origin: string) =>
+      service.verifyAuthentication(
+        authenticator.assert(
+          (await service.authenticationOptions()).challenge,
+          options.user.id,
+          { origin },
+        ),
+      );
+    expect(await assert(other)).toBeNull();
+    expect(await assert(app)).toMatchObject({ userId: user.id });
+  });
+
   it('requires user verification by default, so a passkey alone never signs in', async () => {
     const { service, handle, enroll } = setup();
     const authenticator = new Authenticator('ES256');
@@ -624,6 +657,19 @@ describe('PasskeyService', () => {
           passkey: { rpId: RP_ID, rpName: 'App', origins: [] },
         }),
     ).toThrow('`passkey.origins` is required');
+    for (const origin of [
+      'android:apk-key-hash:too-short',
+      `android:apk-key-hash:${Buffer.alloc(32, 0xfb).toString('base64')}`,
+      `android:apk-key-hash:${'A'.repeat(43)}\n`,
+      `android:facet-id:${'A'.repeat(43)}`,
+    ]) {
+      expect(
+        () =>
+          new PasskeyService(storage, {
+            passkey: { rpId: RP_ID, rpName: 'App', origins: [origin] },
+          }),
+      ).toThrow('must be an absolute http(s) URL');
+    }
     await expect(
       setup().service.registrationOptions({ id: '', name: 'n' }),
     ).rejects.toThrow('must not be empty');

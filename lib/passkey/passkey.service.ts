@@ -51,6 +51,8 @@ import {
 } from './webauthn.util.js';
 
 const MAX_CREDENTIAL_ID = 1_023;
+/** An Android app's origin, as Credential Manager reports it: the SHA-256 of its signing certificate, in base64url. */
+const ANDROID_ORIGIN_PATTERN = /^android:apk-key-hash:[A-Za-z0-9_-]{43}$/;
 
 /**
  * Passkeys (WebAuthn) as a first factor, on `node:crypto` alone: attestation
@@ -114,16 +116,21 @@ export class PasskeyService {
         );
       }
       for (const origin of origins) {
-        requireUrlOption(
-          origin,
-          'passkey.origins',
-          'an origin such as https://app.example.com',
-        );
+        if (!isAndroidOrigin(origin)) {
+          requireUrlOption(
+            origin,
+            'passkey.origins',
+            'an origin such as https://app.example.com',
+          );
+        }
       }
       // `https://app.test/` is a valid URL, but a browser's origin never has the slash.
+      // An Android app's origin is no URL (`new URL()` makes it `'null'`): it is kept as written.
       this.options = {
         ...this.options,
-        origins: origins.map((origin) => new URL(origin).origin),
+        origins: origins.map((origin) =>
+          isAndroidOrigin(origin) ? origin : new URL(origin).origin,
+        ),
       };
     }
     this.ttl = durationOr(this.options?.timeout, '5m');
@@ -706,4 +713,8 @@ function decode(value: unknown): Buffer {
     throw new TypeError('not base64url');
   }
   return Buffer.from(value, 'base64url');
+}
+
+function isAndroidOrigin(origin: unknown): boolean {
+  return typeof origin === 'string' && ANDROID_ORIGIN_PATTERN.test(origin);
 }
