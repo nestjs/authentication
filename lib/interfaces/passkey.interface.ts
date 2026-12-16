@@ -8,8 +8,8 @@ export interface PasskeyOptions {
   rpName: string;
   /**
    * Origins that may register and sign in, e.g. `['https://app.example.com']`.
-   * An Android app's is `android:apk-key-hash:` and the unpadded base64url
-   * SHA-256 of its signing certificate, kept as written.
+   * An Android app's origin is `android:apk-key-hash:` and the unpadded
+   * base64url SHA-256 of its signing certificate, kept as written.
    */
   origins: string[];
   /** How long a challenge lasts, and the browser's timeout. Default `'5m'`. */
