@@ -625,11 +625,26 @@ export function authenticationStoreContract(
     same(await store.saveMagicLinkCode(third, 2), false, 'a code past the cap is refused, however many guesses the others took');
     same(await store.attemptMagicLinkCodes(third.key), [], '…and not kept');
     same(await store.saveMagicLinkCode(magicLinkCode({ createdAt: at(500) }), 2), true, "another address has its own cap");
+    const reset = magicLinkCode({ email, purpose: 'password-reset', createdAt: at(500) });
+    same(await store.saveMagicLinkCode(reset, 2), true, 'a password reset code of the address has its own cap');
+    same(await store.attemptMagicLinkCodes(reset.key), [{ ...reset, attempts: 1 }], '…and is kept with its purpose');
 
     const fourth = magicLinkCode({ email, createdAt: at(1_000) }); // created when `soon` expired
     same(await store.saveMagicLinkCode(fourth, 2), true, 'an expired code no longer counts');
     same(await store.attemptMagicLinkCodes(soon.key), [], '…and is deleted when a new one is saved');
     same(await store.attemptMagicLinkCodes(fourth.key), [{ ...fourth, attempts: 1 }], 'the new code is kept');
+  });
+
+  add('magicLinkCodes', 'drops every expired code when one is saved, whatever order they were saved in', async ({ magicLinkCodes: store }) => {
+    // A reset code lives as long as its link (an hour by default), a sign-in code 15 minutes: one saved later may expire sooner.
+    const long = magicLinkCode({ purpose: 'password-reset', expiresAt: at(3_600_000) });
+    const short = magicLinkCode({ createdAt: at(100), expiresAt: at(1_000) });
+    await store.saveMagicLinkCode(long, 3);
+    await store.saveMagicLinkCode(short, 3);
+
+    await store.saveMagicLinkCode(magicLinkCode({ createdAt: at(1_000) }), 3);
+    same(await store.attemptMagicLinkCodes(short.key), [], 'a code saved after a longer-lived one is deleted once expired');
+    same(await store.attemptMagicLinkCodes(long.key), [{ ...long, attempts: 1 }], 'the longer-lived one is kept');
   });
 
   add(
@@ -926,7 +941,7 @@ function passkey(userId: string, overrides: Partial<PasskeyRecord> = {}): Passke
 }
 
 function magicLinkCode(overrides: Partial<MagicLinkCodeRecord> = {}): MagicLinkCodeRecord {
-  return { id: id(), key: id(), hash: id(), linkId: id(), email: `${uid()}@example.com`, attempts: 0, createdAt: at(0), expiresAt: at(900_000), ...overrides };
+  return { id: id(), key: id(), hash: id(), linkId: id(), purpose: 'sign-in', email: `${uid()}@example.com`, attempts: 0, createdAt: at(0), expiresAt: at(900_000), ...overrides };
 }
 
 const byId = <T extends { id: string }>(records: T[]) => [...records].sort((a, b) => a.id.localeCompare(b.id));

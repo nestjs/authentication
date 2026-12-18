@@ -268,7 +268,7 @@ export class DrizzleAuthenticationStore
     const [{ count }] = await this.db
       .select({ count: sql<number>`count(*)::int` })
       .from(magicLinkCodes)
-      .where(eq(magicLinkCodes.email, record.email));
+      .where(and(eq(magicLinkCodes.email, record.email), eq(magicLinkCodes.purpose, record.purpose)));
     if (count <= maxPerEmail) return true;
     await this.db.delete(magicLinkCodes).where(eq(magicLinkCodes.id, record.id));
     return false;

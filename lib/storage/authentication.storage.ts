@@ -63,6 +63,8 @@ export const CONTRACTS_BY_FEATURE = {
   magicLink: ['magicLinks'],
   /** `magicLink.code`: the codes emailed with the links. */
   magicLinkCode: ['magicLinkCodes'],
+  /** `passwordReset.code`: the codes emailed with reset links, kept apart from sign-in codes by `purpose`. */
+  passwordResetCode: ['magicLinkCodes'],
   /** `handoff`: the codes clients exchange; the tokens are `refreshToken`'s. */
   handoff: ['handoffs'],
   /** `passkey`: the passkeys and the challenges in flight, then `SignInService.signIn()`. */
@@ -157,7 +159,7 @@ export const STORAGE_CONTRACTS: Record<AuthenticationStorageContract, ContractSp
   },
   magicLinkCodes: {
     interfaceName: 'MagicLinkCodeStore',
-    holds: 'emailed sign-in codes',
+    holds: 'emailed sign-in and password reset codes',
     methods: ['saveMagicLinkCode', 'attemptMagicLinkCodes', 'deleteMagicLinkCode'],
     inMemory: () => new InMemoryMagicLinkCodeStore(),
   },
