@@ -123,6 +123,13 @@ describe('cross-origin writes', () => {
     expect(write({ origin: 'https://api.test' })).toBe(true); // no host to compare with
   });
 
+  it('takes an empty Sec-Fetch-Site or Origin as absent, as enableCsrfProtection() does', () => {
+    expect(write({ 'sec-fetch-site': '', origin: 'https://api.test', host: 'api.test' })).toBe(false);
+    expect(write({ 'sec-fetch-site': '', origin: 'https://evil.test', host: 'api.test' })).toBe(true);
+    expect(write({ 'sec-fetch-site': '', host: 'api.test' })).toBe(false);
+    expect(write({ origin: '', host: 'api.test' })).toBe(false);
+  });
+
   it('joins repeated headers, so conflicting values never pass as same-origin or trusted', () => {
     expect(write({ 'sec-fetch-site': ['same-origin', 'cross-site'] })).toBe(true);
     expect(write({ origin: ['https://api.test', 'https://evil.test'], host: 'api.test' })).toBe(true);
