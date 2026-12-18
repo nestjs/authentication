@@ -11,7 +11,7 @@ const DEFAULT_PORTS: Record<string, string> = { 'http:': '80', 'https:': '443' }
  * 1. `GET`, `HEAD` and `OPTIONS` never are.
  * 2. With `Sec-Fetch-Site`, anything but `same-origin` and `none` is.
  * 3. Without it, a request with no `Origin` is not: it comes from a
- *    non-browser client.
+ *    non-browser client. An empty header counts as absent, in both.
  * 4. Otherwise `Origin` must name the request's host (`:authority` on
  *    HTTP/2, else `Host`), ignoring case and the scheme's default port.
  *
@@ -31,8 +31,9 @@ export function isCrossOriginWrite(
     return false;
   }
 
-  const origin = header(request.headers, 'origin');
-  const site = header(request.headers, 'sec-fetch-site');
+  // Empty is absent, as for Nest and Go: no browser sends either header empty.
+  const origin = header(request.headers, 'origin') || undefined;
+  const site = header(request.headers, 'sec-fetch-site') || undefined;
   if (site !== undefined) {
     if (site === 'same-origin' || site === 'none') {
       return false;
