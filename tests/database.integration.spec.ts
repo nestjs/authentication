@@ -474,6 +474,42 @@ const tokenOf = (link: { url: string }) => new URL(link.url).searchParams.get('t
 beforeAll(() => idp.start());
 afterAll(() => idp.stop());
 
+it.skipIf(!postgres)('finishes an OIDC login on another instance and accepts its session on the instance that started it', async ({ onTestFinished }) => {
+  const connectionString = await postgres!.createDatabase('authentication_oidc_instances');
+  const poolA = new Pool({ connectionString });
+  onTestFinished(() => poolA.end());
+  const dbA = await drizzleOn(poolA);
+  const poolB = new Pool({ connectionString });
+  onTestFinished(() => poolB.end());
+  const dbB = await drizzleOn(poolB);
+
+  const a = await createApp('express', appModule(dbA));
+  onTestFinished(() => a.close());
+  const accounts = a.get(Accounts);
+  // Only the simulated user directory is shared. Each app registers its own Drizzle store.
+  const b = await createApp('fastify', appModule(dbB), {
+    override: (builder) => builder.overrideProvider(Accounts).useValue(accounts),
+  });
+  onTestFinished(() => b.close());
+  const user = await accounts.add();
+  const httpA = request(a.getHttpServer());
+  const httpB = request(b.getHttpServer());
+
+  const started = await httpA.get('/oidc/mock/login').expect(302);
+  const location = started.headers.location as string;
+  const state = new URL(location).searchParams.get('state')!;
+  const cookie = cookieOf(started, '__Host-oidc_tx')!;
+  const code = idp.approve(location, { sub: user.id });
+  const exchanges = idp.clientAuthentications.length;
+  const finished = await httpB.get('/oidc/mock/callback').query({ state, code }).set('Cookie', cookie).expect(302);
+  await httpA.get('/me').set('Cookie', cookieOf(finished, '__Host-sid')!).expect(200, { id: user.id });
+  expect(await dbA.query('SELECT state FROM oidc_logins WHERE state = $1', [state])).toEqual([]);
+
+  const replay = await httpA.get('/oidc/mock/callback').query({ state, code }).set('Cookie', cookie).expect(400);
+  expect(replay.body.message).toBe('unknown or expired login');
+  expect(idp.clientAuthentications.length - exchanges).toBe(1);
+}, 30_000);
+
 const title = (target: Target) =>
   target.postgres && !postgres ? `${target.name} (skipped: ${postgresMissing!.split('\n')[0]})` : target.name;
 
