@@ -5,7 +5,7 @@ export class MagicLinkCodePurpose1796256000000 implements MigrationInterface {
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`
-            ALTER TABLE "magic_link_codes" ADD "purpose" text NOT NULL DEFAULT 'sign-in'
+            ALTER TABLE "magic_link_codes" ADD "purpose" text
         `);
         await queryRunner.query(`
             DROP INDEX "public"."magic_link_codes_email_idx"

@@ -277,7 +277,9 @@ export class TypeOrmAuthenticationStore
     // and all those saved before it, so parallel requests cannot all slip under the cap.
     await this.manager.insert(MagicLinkCodeEntity, record);
     await this.trim(MagicLinkCodeEntity, record.createdAt);
-    if ((await this.manager.countBy(MagicLinkCodeEntity, { email: record.email, purpose: record.purpose })) <= maxPerEmail) return true;
+    // Sign-in codes have no purpose. IsNull(), not `undefined`: TypeORM drops an undefined condition, and would count every code.
+    const purpose = record.purpose ?? IsNull();
+    if ((await this.manager.countBy(MagicLinkCodeEntity, { email: record.email, purpose })) <= maxPerEmail) return true;
     await this.manager.delete(MagicLinkCodeEntity, { id: record.id });
     return false;
   }
@@ -291,7 +293,7 @@ export class TypeOrmAuthenticationStore
       .where({ key })
       .returning('*')
       .execute();
-    return this.rowsOf(MagicLinkCodeEntity, raw);
+    return this.rowsOf(MagicLinkCodeEntity, raw).map(withoutNulls);
   }
 
   async deleteMagicLinkCode(id: string): Promise<void> {

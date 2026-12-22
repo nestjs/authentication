@@ -15,12 +15,12 @@ import { SignInService } from '../session/sign-in.service.js';
 import type {
   PasswordResetAccount,
   PasswordResetOptions,
-  PasswordResetRequest,
   ResetPasswordOptions,
   ResetPasswordWithCodeOptions,
   PasswordResetResult,
 } from '../interfaces/password-reset.interface.js';
 import type { EmailTokenRecord } from '../interfaces/email-token-store.interface.js';
+import type { MagicLinkRequest } from '../interfaces/magic-link.interface.js';
 import type { MagicLinkCodeRecord } from '../interfaces/magic-link-code-store.interface.js';
 import { PasswordResetError } from '../errors/password-reset.error.js';
 import type { AuthenticationPasswordResetRefusedEvent } from '../events/authentication-events.interface.js';
@@ -343,7 +343,7 @@ export class PasswordResetService implements OnModuleDestroy {
     settings: EmailCodeSettings,
     email: unknown,
     code: unknown,
-    request: PasswordResetRequest | undefined,
+    request: MagicLinkRequest | undefined,
   ): Promise<FoundCode | null> {
     const normalized = typeof email === 'string' ? normalizeEmail(email) : '';
     const digits = codeDigits(code, settings.length);
@@ -470,7 +470,7 @@ export class PasswordResetService implements OnModuleDestroy {
     return binding;
   }
 
-  private pendingCookie(request: PasswordResetRequest | undefined): string | undefined {
+  private pendingCookie(request: MagicLinkRequest | undefined): string | undefined {
     return readCookie(firstHeader(request?.headers, 'cookie'), this.txCookieName);
   }
 

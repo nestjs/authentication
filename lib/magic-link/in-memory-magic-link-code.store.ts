@@ -183,7 +183,7 @@ class ExpiryHeap {
   }
 }
 
-/** What the cap counts codes by: the address, for one purpose. */
+/** What the cap counts codes by: the address, for sign-in codes (no purpose) and for reset codes apart. */
 function capOf({ purpose, email }: MagicLinkCodeRecord): string {
-  return `${purpose} ${email}`;
+  return `${purpose ?? ''} ${email}`;
 }

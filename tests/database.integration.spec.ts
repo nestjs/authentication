@@ -582,6 +582,7 @@ for (const target of targets) {
         const cases = authenticationStoreContract(() => ({ magicLinkCodes: store, handoffs: store }), {
           contracts: ['magicLinkCodes', 'handoffs'],
           concurrent: target.parallel,
+          codePurposes: true,
         });
         expect(cases.length).toBeGreaterThan(0);
         for (const contractCase of cases) {

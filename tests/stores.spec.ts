@@ -50,7 +50,7 @@ const inMemory = (): AuthenticationStorageSources => ({
 const ALL: AuthenticationStorageContract[] = ['sessions', 'refreshTokens', 'mfa', 'magicLinks', 'magicLinkCodes', 'handoffs', 'oidcStates', 'passkeys', 'emailTokens'];
 
 describe('the in-memory stores pass the contract suite', () => {
-  for (const c of authenticationStoreContract(inMemory, { concurrent: true, maxPending: 10_000, contracts: ALL })) {
+  for (const c of authenticationStoreContract(inMemory, { concurrent: true, maxPending: 10_000, codePurposes: true, contracts: ALL })) {
     it(c.name, c.run);
   }
 });
@@ -278,11 +278,11 @@ async function failures(cases: ReturnType<typeof authenticationStoreContract>): 
 
 describe('the contract suite catches stores that read, then write', () => {
   it('passes them without `concurrent`: every sequential case holds', async () => {
-    expect(await failures(authenticationStoreContract(naive, { contracts: ALL }))).toEqual([]);
+    expect(await failures(authenticationStoreContract(naive, { codePurposes: true, contracts: ALL }))).toEqual([]);
   });
 
   it('fails each of them on its concurrency cases, and only those', async () => {
-    const failed = await failures(authenticationStoreContract(naive, { concurrent: true, contracts: ALL }));
+    const failed = await failures(authenticationStoreContract(naive, { concurrent: true, codePurposes: true, contracts: ALL }));
     expect(failed.sort()).toEqual(
       [
         'sessions: a request racing a sign-out or a rotation never brings the session back (SessionService)',

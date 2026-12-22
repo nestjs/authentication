@@ -1,4 +1,4 @@
-import type { EmailTokenPurpose, MagicLinkCodePurpose, MfaState } from '../../../lib/index.js';
+import type { EmailTokenPurpose, MfaState } from '../../../lib/index.js';
 import { Column, Entity, Index, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 
 // The authentication tables, read and written by TypeOrmAuthenticationStore: the same
@@ -148,8 +148,8 @@ export class MagicLinkCodeEntity {
   @Column({ type: 'text', name: 'link_id' })
   linkId!: string;
 
-  @Column({ type: 'text', default: 'sign-in' })
-  purpose!: MagicLinkCodePurpose;
+  @Column({ type: 'text', nullable: true })
+  purpose!: 'password-reset' | null;
 
   @Column({ type: 'text' })
   email!: string;

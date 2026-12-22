@@ -17,6 +17,7 @@ import {
   InMemorySessionStore,
   type AuthenticationStorageSources,
   type EmailTokenPurpose,
+  type MagicLinkCodeRecord,
   type MagicLinkRecord,
   type SessionRecord,
 } from '../lib/index.js';
@@ -141,6 +142,13 @@ class RereadableMagicLinkStore extends InMemoryMagicLinkStore {
   }
 }
 
+/** A store written for 1.0.0, before codes had a `purpose`: it saves the columns it knows. */
+class PurposelessMagicLinkCodeStore extends InMemoryMagicLinkCodeStore {
+  override async saveMagicLinkCode({ purpose: _, ...record }: MagicLinkCodeRecord, maxPerEmail: number) {
+    return super.saveMagicLinkCode(record, maxPerEmail);
+  }
+}
+
 describe('the contract suite catches stores that are wrong without concurrency', () => {
   it('a store that answers null for missing records and fields', async () => {
     expect(await failures(() => ({ sessions: new NullingSessionStore() }), { contracts: ['sessions'] })).toEqual({
@@ -181,6 +189,15 @@ describe('the contract suite catches stores that are wrong without concurrency',
 });
 
 describe('authenticationStoreContract()', () => {
+  it('passes a code store that keeps no `purpose`, unless told that it does', async () => {
+    const sources = () => ({ magicLinkCodes: new PurposelessMagicLinkCodeStore() });
+    expect(await failures(sources, { contracts: ['magicLinkCodes'], concurrent: true })).toEqual({});
+    expect(await failures(sources, { contracts: ['magicLinkCodes'], codePurposes: true })).toEqual({
+      'magicLinkCodes: caps the sign-in and the password reset codes of an address apart, and keeps their purpose':
+        'a sign-in code does not count the password reset codes of the address',
+    });
+  });
+
   it('passes a store whose getSession() sets `extra`, which is read, not stored', async () => {
     expect(await failures(() => ({ sessions: new JoiningSessionStore() }), { contracts: ['sessions'], concurrent: true })).toEqual({});
   });

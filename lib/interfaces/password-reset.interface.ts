@@ -1,6 +1,6 @@
 import type { CookieAttributes } from '../session/cookies.util.js';
 import type { Duration } from './duration.interface.js';
-import type { MagicLinkCodeOptions } from './magic-link.interface.js';
+import type { MagicLinkCodeOptions, MagicLinkRequest } from './magic-link.interface.js';
 import type { IssuedSession } from './session.interface.js';
 
 /** The account behind an address, as `PasswordResetHandler.findUser()` returns it. */
@@ -96,12 +96,9 @@ export interface ResetPasswordOptions {
   signIn?: boolean;
 }
 
-/** The HTTP request that presents a reset code, as Express and Fastify provide it. */
-export type PasswordResetRequest = { headers: Record<string, string | string[] | undefined> };
-
 export interface ResetPasswordWithCodeOptions extends ResetPasswordOptions {
   /** Outside an HTTP handler: the request that carries the transaction cookie (see `bindToBrowser`). */
-  request?: PasswordResetRequest;
+  request?: MagicLinkRequest;
 }
 
 export interface PasswordResetResult {

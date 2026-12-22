@@ -206,7 +206,6 @@ export class MagicLinkService {
           key: sha256(material),
           hash: sha256(`${material} ${candidate}`),
           linkId: id,
-          purpose: 'sign-in',
           email: normalized,
           attempts: 0,
           createdAt: new Date(now),

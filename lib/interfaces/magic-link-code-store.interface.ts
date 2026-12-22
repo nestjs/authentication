@@ -1,6 +1,3 @@
-/** What an emailed code is for: signing in (`magicLink.code`) or resetting a password (`passwordReset.code`). */
-export type MagicLinkCodePurpose = 'sign-in' | 'password-reset';
-
 export interface MagicLinkCodeRecord {
   /** Derived from the id of the link sent in the same email: either one finds the other. */
   id: string;
@@ -18,8 +15,13 @@ export interface MagicLinkCodeRecord {
    * For a password reset, the id of its `EmailTokenRecord`.
    */
   linkId: string;
-  /** What the code is for. The cap on pending codes counts each purpose of an address on its own. */
-  purpose: MagicLinkCodePurpose;
+  /**
+   * `'password-reset'` on the codes of `passwordReset.code`; absent on sign-in
+   * codes. Store it to cap the two apart. A store that leaves it out still
+   * works, and neither kind finds the other (`key` tells them apart), but the
+   * sign-in and reset codes of an address then share one cap.
+   */
+  purpose?: 'password-reset';
   email: string;
   /** The guesses made so far, right or wrong. */
   attempts: number;
@@ -29,7 +31,7 @@ export interface MagicLinkCodeRecord {
 
 /**
  * Storage for the codes emailed with magic links (`magicLink.code`) and
- * password reset links (`passwordReset.code`), told apart by `purpose`.
+ * password reset links (`passwordReset.code`), which `purpose` tells apart.
  * Implement it on your database or Redis, and register the provider with
  * `AuthenticationStorage.registerSource({ magicLinkCodes: this })`.
  *
@@ -49,9 +51,9 @@ export interface MagicLinkCodeStore {
   /**
    * Inserts the code, and keeps the store bounded: deletes the codes whose
    * `expiresAt` is at or before this one's `createdAt`, and past a cap,
-   * those that expire first. Then counts the codes of `record.email` with
-   * `record.purpose`, this one included: if there are more than
-   * `maxPerEmail`, deletes this one
+   * those that expire first. Then counts the codes of `record.email` with the
+   * same `purpose` (a sign-in code has none: match it with `IS NULL`), this
+   * one included: if there are more than `maxPerEmail`, deletes this one
    * again and resolves `false`. Insert first, count second, each visible
    * to other callers as soon as it returns, so parallel calls cannot all
    * slip under the cap. A code that used up its guesses still counts until

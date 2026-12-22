@@ -303,13 +303,26 @@ describe('codes per address', () => {
 
   it('counts sign-in codes apart: an address at its cap of sign-in codes still gets a reset code, and neither finds the other', async () => {
     const { ask, codes, withCode } = setup({ code: { maxPerEmail: 1 } });
-    const signInCode = { id: 's1', key: 'k', hash: 'h', linkId: 'l', purpose: 'sign-in' as const, email: 'ada@example.com', attempts: 0 };
+    const signInCode = { id: 's1', key: 'k', hash: 'h', linkId: 'l', email: 'ada@example.com', attempts: 0 };
     expect(await codes.saveMagicLinkCode({ ...signInCode, createdAt: new Date(1_700_000_000_000), expiresAt: new Date(1_800_000_000_000) }, 1)).toBe(true);
 
     const { code, cookie } = await ask('ada@example.com');
     expect(code).toMatch(/^\d{6}$/);
-    expect((await codes.attemptMagicLinkCodes('k')).map((record) => record.purpose)).toEqual(['sign-in']);
+    expect((await codes.attemptMagicLinkCodes('k')).map((record) => record.id)).toEqual(['s1']);
     expect((await withCode(cookie, 'ada@example.com', code, 'a new password')).value).toEqual({ userId: 'u1' });
+  });
+
+  it('works with a store that keeps no `purpose`, where the two kinds share one cap', async () => {
+    const { ask, withCode, codes } = setup({ code: { maxPerEmail: 2 } });
+    const save = codes.saveMagicLinkCode.bind(codes);
+    codes.saveMagicLinkCode = ({ purpose: _, ...record }, maxPerEmail) => save(record, maxPerEmail);
+    const expiresAt = new Date(1_700_000_900_000);
+    await codes.saveMagicLinkCode({ id: 's1', key: 'k', hash: 'h', linkId: 'l', email: 'ada@example.com', attempts: 0, createdAt: new Date(1_700_000_000_000), expiresAt }, 2);
+
+    const { code, cookie } = await ask('ada@example.com');
+    expect((await ask('ada@example.com')).code).toBeUndefined();
+    expect((await withCode(cookie, 'ada@example.com', code, 'a new password')).value).toEqual({ userId: 'u1' });
+    expect((await codes.attemptMagicLinkCodes('k')).map((record) => record.id)).toEqual(['s1']);
   });
 
   it('stores the code hashed, with its purpose, under the address the account has stored', async () => {
@@ -369,6 +382,64 @@ describe('a code and its link spend each other', () => {
     // With one guess allowed, the code would be locked if the refused password had counted.
     expect((await withCode(cookie, 'ada@example.com', code, 'a new password')).value).toEqual({ userId: 'u1' });
     expect(await service.reset(tokenOf(mail!), 'another password')).toBeNull();
+  });
+});
+
+describe('a code and its link used at the same time', () => {
+  /** Holds the first reset at `validateNewPassword()`, with the link taken, until `release()`; `fails` makes it throw there. */
+  function holdFirst(accounts: Accounts, fails: boolean) {
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => (enter = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let first = true;
+    accounts.validateNewPassword = async () => {
+      if (!first) {
+        return;
+      }
+      first = false;
+      enter();
+      await released;
+      if (fails) {
+        throw new Error('the database is unavailable');
+      }
+    };
+    return { entered, release };
+  }
+
+  it('refuses the link while a code reset is running, and only the code sets a password', async () => {
+    const { ask, withCode, service, tokenOf, accounts, seen } = setup();
+    const { mail, code, cookie } = await ask('ada@example.com');
+    const { entered, release } = holdFirst(accounts, false);
+    const update = vi.spyOn(accounts, 'updatePassword');
+
+    const running = withCode(cookie, 'ada@example.com', code, 'set with the code');
+    await entered;
+    expect(await service.reset(tokenOf(mail!), 'set with the link')).toBeNull();
+    release();
+
+    expect((await running).value).toEqual({ userId: 'u1' });
+    expect(await service.reset(tokenOf(mail!), 'set with the link')).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(seen.filter((event) => event.type === 'password-reset')).toHaveLength(1);
+  });
+
+  it('refuses the link while a code reset is running, and gives both back when it fails', async () => {
+    for (const next of ['link', 'code'] as const) {
+      const { ask, withCode, service, tokenOf, accounts } = setup({ code: { maxAttempts: 1 } });
+      const { mail, code, cookie } = await ask('ada@example.com');
+      const { entered, release } = holdFirst(accounts, true);
+
+      const running = withCode(cookie, 'ada@example.com', code, 'set with the code');
+      await entered;
+      expect(await service.reset(tokenOf(mail!), 'set with the link')).toBeNull();
+      release();
+
+      expect((await running).error).toEqual(new Error('the database is unavailable'));
+      expect(accounts.rows.get('u1')!.passwordHash).toBe('h1');
+      const retried = next === 'link' ? await service.reset(tokenOf(mail!), 'a retry') : (await withCode(cookie, 'ada@example.com', code, 'a retry')).value;
+      expect(retried, next).toEqual({ userId: 'u1' });
+    }
   });
 });
 
