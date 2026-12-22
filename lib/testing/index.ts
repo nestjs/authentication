@@ -64,6 +64,13 @@ export interface AuthenticationStoreContractOptions {
    * small cap in the test.
    */
   maxPending?: number;
+  /**
+   * Adds the `magicLinkCodes` cases for `MagicLinkCodeRecord.purpose`: the
+   * sign-in and password reset codes of an address are capped apart, and
+   * codes of different lifetimes each go when they expire. Set it when your
+   * store keeps `purpose`, as one used with `passwordReset.code` should.
+   */
+  codePurposes?: boolean;
 }
 
 /** One case: `run()` resolves, or rejects with an assertion error. */
@@ -114,6 +121,7 @@ export function authenticationStoreContract(
   };
 
   const concurrent = options.concurrent === true;
+  const codePurposes = options.codePurposes === true;
   const maxPending = options.maxPending;
   if (maxPending !== undefined && !(Number.isSafeInteger(maxPending) && maxPending > 0)) {
     throw new TypeError(`authenticationStoreContract(): maxPending must be a positive integer (got ${maxPending})`);
@@ -640,6 +648,45 @@ export function authenticationStoreContract(
     same(await store.attemptMagicLinkCodes(soon.key), [], '…and is deleted when a new one is saved');
     same(await store.attemptMagicLinkCodes(fourth.key), [{ ...fourth, attempts: 1 }], 'the new code is kept');
   });
+
+  add(
+    'magicLinkCodes',
+    'caps the sign-in and the password reset codes of an address apart, and keeps their purpose',
+    async ({ magicLinkCodes: store }) => {
+      const email = `${uid()}@example.com`;
+      const reset = magicLinkCode({ email, purpose: 'password-reset' });
+      const signIn = magicLinkCode({ email });
+      same(await store.saveMagicLinkCode(reset, 1), true, 'a password reset code is saved under the cap');
+      same(await store.saveMagicLinkCode(signIn, 1), true, 'a sign-in code does not count the password reset codes of the address');
+      same(await store.saveMagicLinkCode(magicLinkCode({ email, purpose: 'password-reset' }), 1), false, 'a password reset code past the cap is refused');
+      same(await store.saveMagicLinkCode(magicLinkCode({ email }), 1), false, 'a sign-in code past the cap is refused');
+
+      const other = `${uid()}@example.com`;
+      await store.saveMagicLinkCode(magicLinkCode({ email: other }), 1);
+      same(await store.saveMagicLinkCode(magicLinkCode({ email: other, purpose: 'password-reset' }), 1), true, 'a password reset code does not count the sign-in codes of the address');
+
+      same(await store.attemptMagicLinkCodes(reset.key), [{ ...reset, attempts: 1 }], 'a password reset code comes back with its purpose');
+      same(await store.attemptMagicLinkCodes(signIn.key), [{ ...signIn, attempts: 1 }], 'a sign-in code comes back without one');
+    },
+    codePurposes,
+  );
+
+  add(
+    'magicLinkCodes',
+    'drops every expired code when one is saved, whatever order they were saved in',
+    async ({ magicLinkCodes: store }) => {
+      // A reset code lives as long as its link (an hour by default), a sign-in code 15 minutes: one saved later may expire sooner.
+      const long = magicLinkCode({ expiresAt: at(3_600_000) });
+      const short = magicLinkCode({ createdAt: at(100), expiresAt: at(1_000) });
+      await store.saveMagicLinkCode(long, 3);
+      await store.saveMagicLinkCode(short, 3);
+
+      await store.saveMagicLinkCode(magicLinkCode({ createdAt: at(1_000) }), 3);
+      same(await store.attemptMagicLinkCodes(short.key), [], 'a code saved after a longer-lived one is deleted once expired');
+      same(await store.attemptMagicLinkCodes(long.key), [{ ...long, attempts: 1 }], 'the longer-lived one is kept');
+    },
+    codePurposes,
+  );
 
   add(
     'magicLinkCodes',

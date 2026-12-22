@@ -90,8 +90,8 @@ export interface MagicLinkOptions {
 }
 
 /**
- * The HTTP request that presents a link, as Express and Fastify provide it. Without its `method` it counts as one
- * that changes state, so a link opened from a webmail page would be refused as cross-origin.
+ * The HTTP request that presents an emailed link or code, as Express and Fastify provide it. Without its `method` it
+ * counts as one that changes state, so a link opened from a webmail page would be refused as cross-origin.
  */
 export type MagicLinkRequest = { headers: Record<string, string | string[] | undefined>; method?: string };
 

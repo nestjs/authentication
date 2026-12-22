@@ -28,6 +28,7 @@ export {
   MagicLinkError,
   MfaAlreadyEnrolledError,
   PasskeyError,
+  PasswordResetError,
   RefreshTokenError,
 } from './errors/index.js';
 
@@ -38,6 +39,7 @@ export {
   type AuthenticationEvent,
   type AuthenticationHandoffRefusedEvent,
   type AuthenticationMagicLinkRefusedEvent,
+  type AuthenticationPasswordResetRefusedEvent,
   type AuthenticationPasskeyRefusedEvent,
   type AuthenticationMfaDisabledEvent,
   type AuthenticationMfaEnabledEvent,
@@ -136,6 +138,7 @@ export type {
   PasskeyUser,
   PasswordHasherOptions,
   PasswordResetAccount,
+  PasswordResetCodeOptions,
   PasswordResetLink,
   PasswordResetOptions,
   PasswordResetResult,
@@ -148,6 +151,7 @@ export type {
   RegisterHandlerOptions,
   RegisterProviderOptions,
   ResetPasswordOptions,
+  ResetPasswordWithCodeOptions,
   SecretEncryptionOptions,
   SessionExtra,
   SessionOptions,

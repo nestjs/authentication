@@ -94,6 +94,7 @@ export const magicLinkCodes = pgTable(
     key: text('key').notNull(),
     hash: text('hash').notNull(),
     linkId: text('link_id').notNull(),
+    purpose: text('purpose', { enum: ['password-reset'] }),
     email: text('email').notNull(),
     attempts: integer('attempts').notNull(),
     createdAt: at('created_at').notNull(),
@@ -101,7 +102,7 @@ export const magicLinkCodes = pgTable(
   },
   (table) => [
     index('magic_link_codes_key_idx').on(table.key),
-    index('magic_link_codes_email_idx').on(table.email),
+    index('magic_link_codes_email_purpose_idx').on(table.email, table.purpose),
     index('magic_link_codes_expires_at_idx').on(table.expiresAt),
   ],
 );

@@ -268,19 +268,21 @@ export class DrizzleAuthenticationStore
     const [{ count }] = await this.db
       .select({ count: sql<number>`count(*)::int` })
       .from(magicLinkCodes)
-      .where(eq(magicLinkCodes.email, record.email));
+      // Sign-in codes have no purpose, and `= NULL` matches nothing.
+      .where(and(eq(magicLinkCodes.email, record.email), record.purpose ? eq(magicLinkCodes.purpose, record.purpose) : isNull(magicLinkCodes.purpose)));
     if (count <= maxPerEmail) return true;
     await this.db.delete(magicLinkCodes).where(eq(magicLinkCodes.id, record.id));
     return false;
   }
 
-  attemptMagicLinkCodes(key: string): Promise<MagicLinkCodeRecord[]> {
+  async attemptMagicLinkCodes(key: string): Promise<MagicLinkCodeRecord[]> {
     // UPDATE … RETURNING: each of several parallel guesses gets its own count.
-    return this.db
+    const rows = await this.db
       .update(magicLinkCodes)
       .set({ attempts: sql`${magicLinkCodes.attempts} + 1` })
       .where(eq(magicLinkCodes.key, key))
       .returning();
+    return rows.map(withoutNulls);
   }
 
   async deleteMagicLinkCode(id: string): Promise<void> {
