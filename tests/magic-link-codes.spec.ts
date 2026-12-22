@@ -170,6 +170,24 @@ describe('a code emailed with the link', () => {
     }
   });
 
+  it('can still be exchanged after a try made while the link was held by a lookup that then throws', async () => {
+    const { service, mailer, inRequest, tokenOf, ask } = setup();
+    const { mail, code, cookie } = await ask('ada@example.com');
+    const exchange = () => inRequest(cookie, () => service.exchangeCode('ada@example.com', code));
+
+    let fail!: (error: Error) => void;
+    const lookup = vi.spyOn(mailer, 'resolveUser').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)) as never);
+    const opened = inRequest(cookie, () => service.consume(tokenOf(mail)));
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalled());
+    const tried = await exchange();
+    expect(tried.value).toBeNull();
+    expect(tried.cookies).toEqual([]);
+
+    fail(new Error('the database is unavailable'));
+    expect((await opened).error).toEqual(new Error('the database is unavailable'));
+    expect((await exchange()).value).toMatchObject({ accessToken: expect.any(String) });
+  });
+
   it('goes with its link when the link cannot be given back, so later emails still carry a code', async () => {
     const { service, mailer, links, inRequest, tokenOf, ask } = setup();
     const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
