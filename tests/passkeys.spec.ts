@@ -1,14 +1,20 @@
 /** `PasskeyService` against a software authenticator that builds the bytes a browser would send. */
+import { ForbiddenException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   AuthenticationEvents,
   AuthenticationRegistry,
   InMemoryPasskeyStore,
+  MfaService,
   PasskeyError,
+  SessionService,
+  SignInService,
+  TokenService,
   type PasskeyOptions,
   type PasskeyRegistrationResponse,
 } from '../lib/index.js';
+import { AuthenticationScope } from '../lib/context/authentication-scope.service.js';
 import { PasskeyService } from '../lib/passkey/passkey.service.js';
 import { storageWith } from './fixtures.js';
 import {
@@ -643,6 +649,39 @@ describe('PasskeyService', () => {
           reason: 'refused',
         });
       }
+    });
+  });
+
+  it('refuses a cross-origin `request` passed to authenticate() outside HTTP, before spending the challenge', async () => {
+    const storage = storageWith({ passkeys: new InMemoryPasskeyStore() });
+    const events = new AuthenticationEvents();
+    const scope = new AuthenticationScope();
+    const sessions = new SessionService(storage, { session: { cookie: { secure: false } } });
+    const signIn = new SignInService(sessions, new MfaService(storage, {}), new TokenService(storage, {}), scope, undefined, events);
+    const service = new PasskeyService(
+      storage,
+      { passkey: { rpId: RP_ID, rpName: 'App', origins: [ORIGIN], bindToBrowser: false } },
+      signIn,
+      scope,
+      undefined,
+      events,
+    );
+    const user = { id: 'user-1', name: 'ada@example.com' };
+    const authenticator = new Authenticator('ES256');
+    const registration = await service.registrationOptions(user);
+    await service.verifyRegistration(user.id, authenticator.register(registration.challenge));
+    const options = await service.authenticationOptions();
+    const assertion = authenticator.assert(options.challenge, registration.user.id);
+    const crossSite = { host: 'app.test', origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' };
+
+    await expect(service.authenticate(assertion, { request: { headers: crossSite } })).rejects.toEqual(
+      new ForbiddenException('Cross-origin sign-in refused'),
+    );
+
+    // The challenge is still usable: the same assertion signs in when posted from the app’s own origin.
+    const sameOrigin = { host: 'app.test', origin: 'https://app.test', 'sec-fetch-site': 'same-origin' };
+    expect(await service.authenticate(assertion, { request: { headers: sameOrigin } })).toMatchObject({
+      session: { userId: user.id },
     });
   });
 
