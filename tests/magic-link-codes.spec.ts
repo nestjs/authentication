@@ -129,6 +129,26 @@ describe('a code emailed with the link', () => {
     }
   });
 
+  it('stays usable, with its link, when resolveUser() throws', async () => {
+    for (const first of ['code', 'link'] as const) {
+      for (const second of ['code', 'link'] as const) {
+        const { service, mailer, inRequest, tokenOf, ask } = setup();
+        const { mail, code, cookie } = await ask('ada@example.com');
+        const open = (how: 'code' | 'link') =>
+          inRequest(cookie, () => (how === 'code' ? service.consumeCode('ada@example.com', code) : service.consume(tokenOf(mail))));
+
+        vi.spyOn(mailer, 'resolveUser').mockRejectedValueOnce(new Error('the database is unavailable') as never);
+        const failed = await open(first);
+        expect(failed.error, `${first}, then ${second}`).toEqual(new Error('the database is unavailable'));
+        expect(failed.cookies, `${first}, then ${second}`).toEqual([]);
+
+        expect((await open(second)).value, `${first}, then ${second}`).toMatchObject({ session: { userId: 'u1' } });
+        expect((await open('code')).value, `${first}, then ${second}`).toBeNull();
+        expect((await open('link')).value, `${first}, then ${second}`).toBeNull();
+      }
+    }
+  });
+
   it('refuses to check a code when codes are off', async () => {
     const { service } = setup({ code: false });
     await expect(service.consumeCode('ada@example.com', '123456')).rejects.toThrow('codes are not enabled. Set `magicLink.code`');

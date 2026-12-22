@@ -25,7 +25,9 @@ export interface MagicLinkStore {
   /**
    * Saves a new link (a fresh random id: a plain insert), then keeps the
    * store bounded: deletes links whose `expiresAt` is at or before this
-   * one's `createdAt`, and past a cap, those that expire first.
+   * one's `createdAt`, and past a cap, those that expire first. The service
+   * also saves back a record `consumeMagicLink()` just returned, when looking
+   * up its user failed: its id is free again, so that is a plain insert too.
    */
   saveMagicLink(record: MagicLinkRecord): Promise<void>;
   /**
