@@ -309,6 +309,23 @@ describe('a code emailed with the link', () => {
     expect(attempt).not.toHaveBeenCalled();
   });
 
+  it('refuses a cross-origin `request` passed to consumeCode() outside HTTP, before the code is counted', async () => {
+    const { service, ask, codes } = setup();
+    const { code, cookie } = await ask('ada@example.com');
+    const attempt = vi.spyOn(codes, 'attemptMagicLinkCodes');
+    const crossSite = { ...cookie, host: 'app.test', origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' };
+
+    await expect(service.consumeCode('ada@example.com', code, { request: { headers: crossSite } })).rejects.toEqual(
+      new ForbiddenException('Cross-origin sign-in refused'),
+    );
+    expect(attempt).not.toHaveBeenCalled();
+
+    // The code still signs in from the request that asked for it.
+    expect(await service.consumeCode('ada@example.com', code, { request: { headers: cookie } })).toMatchObject({
+      session: { userId: 'u1' },
+    });
+  });
+
   it('takes `maxAttempts` guesses, then stops working, while the link of the same email still signs in', async () => {
     const { service, inRequest, ask, tokenOf, wrong, seen } = setup({ code: { maxAttempts: 3 } });
     const { mail, code, cookie } = await ask('ada@example.com');

@@ -371,7 +371,7 @@ export class PasskeyService {
       );
     }
     // Signing in would refuse this request at the end, after the challenge is spent: refuse it before.
-    this.signIn.refuseCrossOrigin(this.scope.exchange()?.request);
+    this.signIn.refuseCrossOrigin(this.scope.exchange()?.request ?? request);
     const verified = await this.verifyAuthentication(response, { request });
     if (!verified) {
       return null;
