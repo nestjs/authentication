@@ -220,7 +220,7 @@ export class PasswordResetService implements OnModuleDestroy {
       throw new Error('PasswordResetService: codes are not enabled. Set `passwordReset.code` in the AuthenticationModule options.');
     }
     if (signIn) {
-      this.signInService.refuseCrossOrigin(this.scope.exchange()?.request);
+      this.signInService.refuseCrossOrigin(this.scope.exchange()?.request ?? request);
     }
     if (!isHashablePassword(password)) {
       return null;
@@ -235,7 +235,7 @@ export class PasswordResetService implements OnModuleDestroy {
     // code is then still there for it.
     const record = await this.storage.emailTokens.consumeEmailToken(found.record.linkId, 'password-reset');
     if (!record) {
-      await this.settle(found);
+      // The request that took the link may still fail and give it back: the code and the cookie stay for that.
       return this.refuse('unknown', found.record.email);
     }
     if (hasExpired(record.expiresAt, this.now())) {
@@ -433,8 +433,8 @@ export class PasswordResetService implements OnModuleDestroy {
   }
 
   /**
-   * A code that checked out is settled, whatever came of it: it goes, and so
-   * does its secret from this browser's cookie.
+   * A code whose link was taken with it is settled, whatever came of it: it
+   * goes, and so does its secret from this browser's cookie.
    */
   private async settle({ record, pending, transaction }: FoundCode) {
     await this.storage.magicLinkCodes.deleteMagicLinkCode(record.id);

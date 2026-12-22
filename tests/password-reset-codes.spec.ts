@@ -178,6 +178,39 @@ describe('a code emailed with the reset link', () => {
     expect(done.value).toMatchObject({ userId: 'u1', signedIn: { session: { userId: 'u1' } } });
   });
 
+  it('refuses a cross-origin `request` passed outside HTTP with `signIn`, before counting a guess', async () => {
+    const { service, ask, codes, accounts } = setup();
+    const { code, cookie } = await ask('ada@example.com');
+    const attempt = vi.spyOn(codes, 'attemptMagicLinkCodes');
+    const crossSite = { headers: { ...cookie, host: 'app.test', origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' } };
+
+    await expect(service.resetWithCode('ada@example.com', code, 'a new password', { signIn: true, request: crossSite })).rejects.toEqual(
+      new ForbiddenException('Cross-origin sign-in refused'),
+    );
+    expect(attempt).not.toHaveBeenCalled();
+    expect(accounts.rows.get('u1')!.passwordHash).toBe('h1');
+
+    const own = { headers: { ...cookie, host: 'app.test', origin: 'https://app.test', 'sec-fetch-site': 'same-origin' } };
+    expect(await service.resetWithCode('ada@example.com', code, 'a new password', { signIn: true, request: own })).toMatchObject({
+      userId: 'u1',
+      signedIn: { session: { userId: 'u1' } },
+    });
+  });
+
+  it('refuses a cross-origin request with `signIn` before the password changes, also when the handler passes a `request` with only the cookie', async () => {
+    const { service, ask, inRequest, codes, accounts } = setup();
+    const { code, cookie } = await ask('ada@example.com');
+    const attempt = vi.spyOn(codes, 'attemptMagicLinkCodes');
+    const crossSite = { ...cookie, host: 'app.test', origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' };
+
+    const refused = await inRequest(crossSite, () =>
+      service.resetWithCode('ada@example.com', code, 'a new password', { signIn: true, request: { headers: cookie } }),
+    );
+    expect(refused.error).toEqual(new ForbiddenException('Cross-origin sign-in refused'));
+    expect(attempt).not.toHaveBeenCalled();
+    expect(accounts.rows.get('u1')!.passwordHash).toBe('h1');
+  });
+
   it('sets the transaction cookie for every well-formed address, with or without an account, and stores nothing for the unknown', async () => {
     const { ask, codes } = setup();
     const save = vi.spyOn(codes, 'saveMagicLinkCode');
@@ -439,6 +472,23 @@ describe('a code and its link used at the same time', () => {
       expect(accounts.rows.get('u1')!.passwordHash).toBe('h1');
       const retried = next === 'link' ? await service.reset(tokenOf(mail!), 'a retry') : (await withCode(cookie, 'ada@example.com', code, 'a retry')).value;
       expect(retried, next).toEqual({ userId: 'u1' });
+    }
+  });
+
+  it('refuses the code while a link reset is running, and leaves it and its cookie for when that fails', async () => {
+    for (const fails of [true, false]) {
+      const { ask, withCode, service, tokenOf, accounts } = setup();
+      const { mail, code, cookie } = await ask('ada@example.com');
+      const { entered, release } = holdFirst(accounts, fails);
+
+      const running = service.reset(tokenOf(mail!), 'set with the link').catch((error: Error) => error);
+      await entered;
+      const refused = await withCode(cookie, 'ada@example.com', code, 'set with the code');
+      expect(refused).toMatchObject({ value: null, cookies: [] });
+      release();
+
+      expect(await running).toEqual(fails ? new Error('the database is unavailable') : { userId: 'u1' });
+      expect((await withCode(cookie, 'ada@example.com', code, 'a retry')).value).toEqual(fails ? { userId: 'u1' } : null);
     }
   });
 });

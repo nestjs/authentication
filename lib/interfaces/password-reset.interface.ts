@@ -97,7 +97,11 @@ export interface ResetPasswordOptions {
 }
 
 export interface ResetPasswordWithCodeOptions extends ResetPasswordOptions {
-  /** Outside an HTTP handler: the request that carries the transaction cookie (see `bindToBrowser`). */
+  /**
+   * Outside an HTTP handler: the request that carries the transaction cookie
+   * (see `bindToBrowser`), and whose origin is checked with `signIn`. Inside
+   * one, the origin checked is still that of the request being handled.
+   */
   request?: MagicLinkRequest;
 }
 
