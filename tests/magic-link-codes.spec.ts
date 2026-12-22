@@ -3,7 +3,7 @@
  * `consumeCode()` and `exchangeCode()` accept, what a guess costs, and how the code and its link
  * spend each other.
  */
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { ExecutionContextHost } from '@nestjs/core/internal';
 import { describe, expect, it, vi } from 'vitest';
@@ -147,6 +147,40 @@ describe('a code emailed with the link', () => {
         expect((await open('link')).value, `${first}, then ${second}`).toBeNull();
       }
     }
+  });
+
+  it('stays usable when the page is reloaded while resolveUser() hangs and then throws', async () => {
+    for (const how of ['code', 'link'] as const) {
+      const { service, mailer, inRequest, tokenOf, ask } = setup();
+      const { mail, code, cookie } = await ask('ada@example.com');
+      const open = () =>
+        inRequest(cookie, () => (how === 'code' ? service.consumeCode('ada@example.com', code) : service.consume(tokenOf(mail))));
+
+      let fail!: (error: Error) => void;
+      const lookup = vi.spyOn(mailer, 'resolveUser').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)) as never);
+      const first = open();
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalled());
+      const reloaded = await open();
+      expect(reloaded.value, how).toBeNull();
+      expect(reloaded.cookies, how).toEqual([]);
+
+      fail(new Error('the database is unavailable'));
+      expect((await first).error, how).toEqual(new Error('the database is unavailable'));
+      expect((await open()).value, how).toMatchObject({ session: { userId: 'u1' } });
+    }
+  });
+
+  it('goes with its link when the link cannot be given back, so later emails still carry a code', async () => {
+    const { service, mailer, links, inRequest, tokenOf, ask } = setup();
+    const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    for (let i = 0; i < 3; i++) {
+      const { mail, cookie } = await ask('ada@example.com');
+      vi.spyOn(mailer, 'resolveUser').mockRejectedValueOnce(new Error('the database is unavailable') as never);
+      vi.spyOn(links, 'saveMagicLink').mockRejectedValueOnce(new Error('the store is unavailable'));
+      await inRequest(cookie, () => service.consume(tokenOf(mail)));
+    }
+    expect((await ask('ada@example.com')).mail.code).toMatch(/^\d{6}$/);
+    log.mockRestore();
   });
 
   it('refuses to check a code when codes are off', async () => {

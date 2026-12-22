@@ -301,19 +301,20 @@ export class MagicLinkService {
 
     const id = linkId(token, binding);
     const record = await this.storage.magicLinks.consumeMagicLink(id);
-    const expired = !!record && hasExpired(record.expiresAt, this.now());
+    if (!record) {
+      // Another request may hold the link and give it back: the cookie stays for that.
+      return this.refuse('unknown');
+    }
+    const expired = hasExpired(record.expiresAt, this.now());
     // Before the code and the cookie go: a lookup that throws leaves both, with the link given back.
-    const user = record && !expired ? await this.accountForLink(handler, record) : null;
+    const user = expired ? null : await this.accountForLink(handler, record);
     // The code sent with the link goes with it: one email signs in once.
-    if (record && this.code) {
+    if (this.code) {
       await this.storage.magicLinkCodes.deleteMagicLinkCode(codeIdOf(id));
     }
     // This link is settled either way: its secret goes, and the cookie with it when it held no other.
     this.settle(pending, link);
 
-    if (!record) {
-      return this.refuse('unknown');
-    }
     if (expired) {
       return this.refuse('expired', record.email);
     }
@@ -397,11 +398,12 @@ export class MagicLinkService {
 
     // Whoever takes the link, by its token or by its code, is the one sign-in the email is good for.
     const link = await this.storage.magicLinks.consumeMagicLink(found.record.linkId);
-    const user = link ? await this.accountForLink(handler, link) : null;
-    await this.forget(found);
     if (!link) {
+      // As in consume(): the request that holds the link may give it back, so the code and the cookie stay.
       return this.refuse('unknown', found.record.email);
     }
+    const user = await this.accountForLink(handler, link);
+    await this.forget(found);
     if (!user) {
       return this.refuse('refused', found.record.email);
     }
@@ -531,7 +533,9 @@ export class MagicLinkService {
    */
   private async spend(found: FoundCode): Promise<MagicLinkRecord | undefined> {
     const link = await this.storage.magicLinks.consumeMagicLink(found.record.linkId);
-    await this.forget(found);
+    if (link) {
+      await this.forget(found);
+    }
     return link;
   }
 
@@ -557,9 +561,15 @@ export class MagicLinkService {
     try {
       return await this.accountFor(handler, record.email);
     } catch (error) {
-      await this.storage.magicLinks.saveMagicLink(record).catch((saveError: unknown) =>
-        MagicLinkService.logger.error('Could not give back a magic link', saveError instanceof Error ? saveError.stack : saveError),
-      );
+      try {
+        await this.storage.magicLinks.saveMagicLink(record);
+      } catch (saveError) {
+        MagicLinkService.logger.error('Could not give back a magic link', saveError instanceof Error ? saveError.stack : saveError);
+        // Its code is no use without it, and would count against `maxPerEmail` until it expires.
+        if (this.code) {
+          await this.storage.magicLinkCodes.deleteMagicLinkCode(codeIdOf(record.id)).catch(() => undefined);
+        }
+      }
       throw error;
     }
   }
