@@ -250,6 +250,25 @@ describe('MagicLinkService in an HTTP exchange', () => {
       expect(opened.value).toMatchObject({ session: { userId: 'u1' } });
     });
 
+    it('refuses it before spending the link when the handler passes a `request` with only the cookie', async () => {
+      const { service, inRequest, mailer, tokenOf, cookieHeader, links } = setup();
+      const created = await inRequest({}, () => service.create('ada@example.com'));
+      const consume = vi.spyOn(links, 'consumeMagicLink');
+      const cookie = cookieHeader(created.cookies[0]);
+
+      const opened = await inRequest({ ...cookie, ...crossSite }, () => service.consume(tokenOf(mailer.sent[0]), { request: { headers: cookie } }));
+      expect(opened.error).toEqual(new ForbiddenException('Cross-origin sign-in refused'));
+      expect(consume).not.toHaveBeenCalled();
+    });
+
+    it('signs in outside HTTP from a link opened on another site, such as webmail, given the `method`', async () => {
+      const { service, inRequest, mailer, tokenOf, cookieHeader } = setup();
+      const created = await inRequest({}, () => service.create('ada@example.com'));
+      const headers = { ...cookieHeader(created.cookies[0]), ...crossSite };
+
+      expect(await service.consume(tokenOf(mailer.sent[0]), { request: { method: 'GET', headers } })).toMatchObject({ session: { userId: 'u1' } });
+    });
+
     it('refuses a cross-origin `request` passed to consume() outside HTTP, before spending the link', async () => {
       const { service, inRequest, mailer, tokenOf, cookieHeader, links } = setup();
       const created = await inRequest({}, () => service.create('ada@example.com'));

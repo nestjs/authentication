@@ -273,7 +273,7 @@ export class MagicLinkService {
     const { handler } = this.feature();
     // Signing in would refuse this request at the end, after the link is spent and the cookie
     // settled: refuse it before, whatever the token is.
-    this.signIn.refuseCrossOrigin(request ?? this.scope.exchange()?.request);
+    this.signIn.refuseCrossOrigin(this.scope.exchange()?.request ?? request);
     if (typeof token !== 'string' || !TOKEN_PATTERN.test(token)) {
       return this.refuse('unknown');
     }
@@ -385,7 +385,7 @@ export class MagicLinkService {
     { request }: { request?: MagicLinkRequest } = {},
   ): Promise<(IssuedSession & { redirectTo?: string }) | null> {
     const { handler } = this.feature();
-    this.signIn.refuseCrossOrigin(request ?? this.scope.exchange()?.request);
+    this.signIn.refuseCrossOrigin(this.scope.exchange()?.request ?? request);
     const found = await this.findCode(email, code, request);
     if (!found) {
       return null;
