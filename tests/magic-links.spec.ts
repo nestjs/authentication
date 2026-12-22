@@ -18,7 +18,7 @@ import {
   type MagicLink,
   type MagicLinkOptions,
 } from '../lib/index.js';
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import { AuthenticationScope } from '../lib/context/authentication-scope.service.js';
 import { sha256 } from '../lib/utils/crypto.util.js';
 import { registryWith, storageWith } from './fixtures.js';
@@ -184,6 +184,49 @@ describe('MagicLinkService in an HTTP exchange', () => {
     const again = await inRequest(cookieHeader(created.cookies[0]), () => service.consume(token));
     expect(again.value).toBeNull();
     expect(seen.at(-1)).toEqual({ type: 'magic-link-refused', reason: 'unknown' });
+  });
+
+  it('gives the link back when resolveUser() throws, so the same link works again in this browser, once', async () => {
+    const { service, inRequest, mailer, tokenOf, cookieHeader, seen } = setup();
+    const created = await inRequest({}, () => service.create('ada@example.com', { redirectTo: '/orders' }));
+    const token = tokenOf(mailer.sent[0]);
+    const browser = cookieHeader(created.cookies[0]);
+
+    vi.spyOn(mailer, 'resolveUser').mockRejectedValueOnce(new Error('the database is unavailable') as never);
+    const failed = await inRequest(browser, () => service.consume(token));
+    expect(failed.error).toEqual(new Error('the database is unavailable'));
+    expect(failed.cookies).toEqual([]);
+    expect(seen).toEqual([]);
+
+    const retried = await inRequest(browser, () => service.consume(token));
+    expect(retried.value).toMatchObject({ session: { userId: 'u1' }, redirectTo: '/orders' });
+    expect((await inRequest(browser, () => service.consume(token))).value).toBeNull();
+  });
+
+  it('a link given back still expires when it would have', async () => {
+    const { service, inRequest, mailer, tokenOf, cookieHeader, seen, tick } = setup();
+    const created = await inRequest({}, () => service.create('ada@example.com'));
+    const token = tokenOf(mailer.sent[0]);
+    const browser = cookieHeader(created.cookies[0]);
+
+    vi.spyOn(mailer, 'resolveUser').mockRejectedValueOnce(new Error('the database is unavailable') as never);
+    await inRequest(browser, () => service.consume(token));
+    tick(10 * 60_000);
+    expect((await inRequest(browser, () => service.consume(token))).value).toBeNull();
+    expect(seen).toEqual([{ type: 'magic-link-refused', reason: 'expired', email: 'ada@example.com' }]);
+  });
+
+  it('throws the first error, and logs the second, when the link cannot be given back', async () => {
+    const { service, inRequest, mailer, links, tokenOf, cookieHeader } = setup();
+    const created = await inRequest({}, () => service.create('ada@example.com'));
+    const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    vi.spyOn(mailer, 'resolveUser').mockRejectedValueOnce(new Error('the database is unavailable') as never);
+    vi.spyOn(links, 'saveMagicLink').mockRejectedValueOnce(new Error('the store is unavailable'));
+
+    const failed = await inRequest(cookieHeader(created.cookies[0]), () => service.consume(tokenOf(mailer.sent[0])));
+    expect(failed.error).toEqual(new Error('the database is unavailable'));
+    expect(log).toHaveBeenCalledWith('Could not give back a magic link', expect.stringContaining('the store is unavailable'));
+    log.mockRestore();
   });
 
   it('refuses to create a link from another site’s page, which would bind this browser to a link its author reads', async () => {

@@ -306,6 +306,18 @@ describe('a magic link made for a token client', () => {
     expect(await magicLinks.handOff(token, request)).toBeNull();
   });
 
+  it('is given back when resolveUser() throws, so the page can hand it off again', async () => {
+    const { magicLinks, mailer, opened } = setup();
+    const { request } = client();
+    await magicLinks.create('ada@example.com', { handoff: request });
+    const { token } = opened(mailer.sent[0]);
+
+    vi.spyOn(mailer, 'resolveUser').mockRejectedValueOnce(new Error('the database is unavailable') as never);
+    await expect(magicLinks.handOff(token, request)).rejects.toThrow('the database is unavailable');
+    expect(await magicLinks.handOff(token, request)).toMatchObject({ redirectUri: expect.stringContaining('?code=') });
+    expect(await magicLinks.handOff(token, request)).toBeNull();
+  });
+
   it('is found only with the redirect URI, challenge and state it was made with, and burns nothing otherwise', async () => {
     const { magicLinks, mailer, opened, links } = setup();
     const { request } = client({ state: 'abc' });

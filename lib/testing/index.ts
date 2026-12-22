@@ -589,6 +589,15 @@ export function authenticationStoreContract(
     (store, record) => store.consumeMagicLink(record.id),
   );
 
+  add('magicLinks', 'a consumed link can be saved back', async ({ magicLinks: store }) => {
+    const link: MagicLinkRecord = { id: id(), email: `${uid()}@example.com`, createdAt: at(0), expiresAt: at(900_000) };
+    await store.saveMagicLink(link);
+    await store.consumeMagicLink(link.id);
+    // What the service does when looking up the user fails after the consume.
+    await store.saveMagicLink(link);
+    same(await store.consumeMagicLink(link.id), link, 'a consumed link can be saved back, and works once more');
+  });
+
   // ---------------------------------------------------------------- magic link codes
 
   add('magicLinkCodes', 'counts a guess on every code of a key, and deletes a code', async ({ magicLinkCodes: store }) => {
