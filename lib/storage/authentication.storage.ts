@@ -69,8 +69,12 @@ export const CONTRACTS_BY_FEATURE = {
   handoff: ['handoffs'],
   /** `passkey`: the passkeys and the challenges in flight, then `SignInService.signIn()`. */
   passkey: ['sessions', 'passkeys'],
-  /** `oidcAccountResolver`: logins in progress, the session that links an account, then `SignInService.signIn()`. */
-  oidc: ['sessions', 'oidcStates'],
+  /**
+   * `oidcAccountResolver`: logins in progress. As for magic links, sessions
+   * are `sessionCookie`'s to ask for: a login handed to a token client
+   * (`handoff`) creates none.
+   */
+  oidc: ['oidcStates'],
   /**
    * `passwordResetHandler`: the links; `reset()` revokes every session (and
    * refresh-token family, with refresh tokens on) of the user, and with

@@ -47,6 +47,7 @@ import {
   type AuthenticationStorageSources,
   type JwtClaims,
   type SessionRecord,
+  type HandoffRequest,
 } from '../lib/index.js';
 import { base32Decode, hotp, totpStep } from '../lib/mfa/otp.util.js';
 import { sha256 } from '../lib/utils/crypto.util.js';
@@ -281,6 +282,17 @@ describe('the production guard and what the features read', () => {
     }
 
     const idp = new MockOidcProvider();
+    const oidcOptions = () => ({
+      callbackUrl: 'https://example.com/auth/oidc/:provider/callback',
+      providers: { mock: { issuer: idp.issuer, clientId: idp.clientId, clientSecret: idp.clientSecret } },
+    });
+    /** A whole login at the provider, outside HTTP: its cookie is passed by hand. */
+    const finishLogin = async (oidc: OidcService, handoff?: HandoffRequest) => {
+      const login = await oidc.start('mock', { handoff, request: { headers: {} } });
+      const state = new URL(login.url).searchParams.get('state')!;
+      const code = idp.approve(login.url, { sub: 'alice-sub' });
+      return oidc.finish('mock', { state, code }, { request: { headers: { cookie: login.cookies[0].split(';')[0] } } });
+    };
     beforeAll(() => idp.start());
     afterAll(() => idp.stop());
 
@@ -412,24 +424,14 @@ describe('the production guard and what the features read', () => {
         feature: 'oidc',
         options: () => ({
           handlers: { oidc: new Accounts() },
-          options: {
-            oidc: {
-              callbackUrl: 'https://example.com/auth/oidc/:provider/callback',
-              providers: { mock: { issuer: idp.issuer, clientId: idp.clientId, clientSecret: idp.clientSecret } },
-            },
-          },
+          options: { oidc: oidcOptions() },
         }),
-        contracts: ['sessions', 'oidcStates'],
+        contracts: ['oidcStates'],
         flows: async (app) => {
-          const oidc = app.get(OidcService);
-          const login = await oidc.start('mock', { request: { method: 'GET', headers: {} } });
-          const state = new URL(login.url).searchParams.get('state')!;
-          const code = idp.approve(login.url, { sub: 'alice-sub' });
-          await oidc.finish('mock', { state, code }, { request: { method: 'GET', headers: { cookie: login.cookies[0].split(';')[0] } } });
-
-          // Linking reads the session that asks for it.
-          const { token } = await app.get(SignInService).signIn('u1');
-          await oidc.start('mock', { link: true, request: { method: 'GET', headers: { cookie: `__Host-sid=${token}` } } });
+          // As for magic links: a login that ends in a session fails without a session store, never in memory.
+          await expect(finishLogin(app.get(OidcService))).rejects.toThrow(
+            'no store is registered for `sessions` (SessionStore), and NODE_ENV is "production"',
+          );
         },
       },
       {
@@ -533,6 +535,49 @@ describe('the production guard and what the features read', () => {
       const code = new URL(handed!.redirectUri).searchParams.get('code')!;
       expect(await moduleRef.get(HandoffService).exchange(code, verifier)).toMatchObject({ expiresIn: 900 });
 
+      expect([...world.touched].sort()).toEqual([...stores].sort());
+    });
+
+    it('provider logins in a browser app: the session provider asks for the session store, to sign in and to link', async () => {
+      const setup = (): Setup => ({
+        providers: [new Sessions()],
+        handlers: { oidc: new Accounts() },
+        options: { oidc: oidcOptions() },
+      });
+      const failure = start(setup(), storesFor(new World(), []));
+      expect(named(await failure.catch((error: unknown) => error))).toEqual(['sessions', 'oidcStates']);
+
+      const world = new World();
+      moduleRef = await start(setup(), storesFor(world, ['sessions', 'oidcStates']));
+      const oidc = moduleRef.get(OidcService);
+      const { cookies } = await finishLogin(oidc);
+      await oidc.start('mock', { link: true, request: { headers: { cookie: cookies[0].split(';')[0] } } });
+      expect([...world.touched].sort()).toEqual(['oidcStates', 'sessions']);
+    });
+
+    it('provider logins in an app that only issues tokens: a handoff needs no session store', async () => {
+      const setup = (): Setup => ({
+        providers: [new Bearer()],
+        handlers: { oidc: new Accounts() },
+        options: {
+          accessToken: { key: KEY },
+          oidc: oidcOptions(),
+          handoff: { redirectUris: ['https://app.example.com/callback'] },
+        },
+      });
+      const stores: AuthenticationStorageContract[] = ['refreshTokens', 'handoffs', 'oidcStates'];
+      const failure = start(setup(), storesFor(new World(), []));
+      expect(named(await failure.catch((error: unknown) => error))).toEqual(stores);
+
+      const world = new World();
+      moduleRef = await start(setup(), storesFor(world, stores));
+      const verifier = 'v'.repeat(43);
+      const { url } = await finishLogin(moduleRef.get(OidcService), {
+        redirectUri: 'https://app.example.com/callback',
+        codeChallenge: sha256(verifier),
+      });
+      const code = new URL(url).searchParams.get('code')!;
+      expect(await moduleRef.get(HandoffService).exchange(code, verifier)).toMatchObject({ expiresIn: 900 });
       expect([...world.touched].sort()).toEqual([...stores].sort());
     });
 

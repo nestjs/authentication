@@ -20,12 +20,16 @@ import { requireOption } from '../utils/options.util.js';
 import { defaultCookieName, readCookie, serializeCookie } from '../session/cookies.util.js';
 import { SessionService } from '../session/session.service.js';
 import { SignInService } from '../session/sign-in.service.js';
+import { clientRedirect } from '../handoff/client-redirect.util.js';
+import { HandoffService } from '../handoff/handoff.service.js';
+import type { HandoffRequest } from '../interfaces/handoff.interface.js';
 import type { OidcTransaction } from '../interfaces/oidc.interface.js';
 import { OidcError } from '../errors/oidc.error.js';
 import type { OidcProviderConfig } from '../interfaces/oidc-provider.interface.js';
 import type { OidcOptions, OidcRequest, OidcRedirect, OidcStartOptions } from '../interfaces/oidc.interface.js';
 import { OidcClient, OidcMetadataCache } from './oidc.client.js';
 import { OidcAccountResolver } from './oidc-account.resolver.js';
+import { handoffOf } from './oidc-binding.util.js';
 
 type Headers = Record<string, string | string[] | undefined>;
 
@@ -73,6 +77,11 @@ const header = (headers: Headers, name: string) => {
  * user instead of a sign-in: the callback re-checks that the same session is
  * still live, hands `{ linkTo }` to the resolver, and keeps the session as
  * it is.
+ *
+ * `start(provider, { handoff })` begins a sign-in for a client that keeps
+ * tokens, which opened the login route in the system browser: the callback
+ * creates no session, and sends the browser back to the client with a
+ * one-time code for `HandoffService.exchange()`.
  */
 @Injectable()
 export class OidcService {
@@ -89,6 +98,7 @@ export class OidcService {
     @Optional() @Inject(AUTHENTICATION_MODULE_OPTIONS) options?: { oidc?: OidcOptions },
     private readonly scope: AuthenticationScope = new AuthenticationScope(),
     @Optional() private readonly adapterHost?: HttpAdapterHost,
+    @Optional() private readonly handoffs?: HandoffService,
   ) {
     this.options = options?.oidc;
     if (this.options) {
@@ -108,9 +118,13 @@ export class OidcService {
   /**
    * Starts a login: stores the transaction, sets its cookie, and returns
    * the provider's authorization URL. 404 for a provider that isn't
-   * configured; 401 for a link flow without a signed-in session.
+   * configured; 401 for a link flow without a signed-in session; 400 for a
+   * `handoff` the `handoff` options do not allow, or one with `link`.
    */
-  async start(provider: string, { redirectTo, link = false, request }: OidcStartOptions = {}): Promise<OidcRedirect> {
+  async start(provider: string, { redirectTo, link = false, handoff, request }: OidcStartOptions = {}): Promise<OidcRedirect> {
+    if (handoff) {
+      this.checkHandoff(handoff, link);
+    }
     const exchange = this.scope.exchange();
     const req = request ?? exchange?.request ?? { headers: {} };
 
@@ -130,7 +144,7 @@ export class OidcService {
 
     const client = await this.client(provider);
     const { url, transaction, binding } = await client
-      .authorizationRequest(await this.callbackUrl(provider, req), safeRedirectPath(redirectTo), this.transactionTtl)
+      .authorizationRequest(await this.callbackUrl(provider, req), safeRedirectPath(redirectTo), this.transactionTtl, handoff)
       .catch(toHttp);
     await this.storage.oidcStates.saveOidcState({ ...transaction, ...(linking && { link: linking }) });
     return this.redirect(exchange?.response, url, [this.txCookie(binding, this.transactionTtl / 1000)]);
@@ -142,6 +156,11 @@ export class OidcService {
    * goes through `SignInService`, which sets the session cookie on the
    * response; the transaction cookie is cleared. `mfaRequired` says whether
    * the new session still needs a second factor.
+   *
+   * A login started with `handoff` creates no session: the browser goes to
+   * the client's `redirectUri`, with a one-time code, and the second factor
+   * is asked for at the exchange. When the provider returns an error (the
+   * user cancelled), it goes there with that `error` instead.
    */
   async finish(provider: string, query: Record<string, unknown>, { request }: { request?: OidcRequest } = {}): Promise<OidcRedirect> {
     const { options, resolver } = this.feature();
@@ -165,6 +184,12 @@ export class OidcService {
     // and a function that answers otherwise gets the code refused by the provider, not accepted.
     const callbackUrl = await this.callbackUrl(provider, req);
     const client = await this.client(provider);
+    const handoff = handoffOf(bound);
+    if (handoff && typeof query.error === 'string') {
+      // The user cancelled: the client is waiting on its redirect URI, and is told there (RFC 6749 §4.1.2.1).
+      this.requireHandoffs().check(handoff);
+      return this.redirect(exchange?.response, clientRedirect(handoff, { error: query.error }), [this.txCookie('', 0)]);
+    }
     const result = await client.callback(query, transaction, callbackUrl).catch(toHttp);
 
     const location = transaction.redirectTo ?? options.redirectAfterLogin ?? '/';
@@ -188,7 +213,13 @@ export class OidcService {
       throw new ForbiddenException('account not allowed');
     }
 
-    const issued = await this.signIn.signIn(user.id, { method: `oidc:${provider}` });
+    const method = `oidc:${provider}`;
+    if (handoff) {
+      const { redirectUri } = await this.requireHandoffs().start(user.id, handoff, { method });
+      return this.redirect(exchange?.response, redirectUri, [this.txCookie('', 0)]);
+    }
+
+    const issued = await this.signIn.signIn(user.id, { method });
     // `signIn()` set the session cookie on the response itself; the caller outside HTTP needs it too.
     const { url } = this.redirect(exchange?.response, location, [this.txCookie('', 0)]);
     return { url, cookies: [issued.cookie, this.txCookie('', 0)], mfaRequired: issued.session.mfa === 'pending' };
@@ -204,6 +235,21 @@ export class OidcService {
       adapter.setHeader(response, 'Cache-Control', 'no-store');
     }
     return { url, cookies };
+  }
+
+  /** Refuses, before the provider is asked, a handoff that could not be completed. */
+  private checkHandoff(handoff: HandoffRequest, link: boolean) {
+    this.requireHandoffs().check(handoff);
+    if (link) {
+      throw new BadRequestException('A link flow keeps its session: it cannot be handed off');
+    }
+  }
+
+  private requireHandoffs(): HandoffService {
+    if (!this.handoffs) {
+      throw new Error('OidcService: no HandoffService to hand the sign-in to a token client with');
+    }
+    return this.handoffs;
   }
 
   /** The options and the resolver; the module refuses to start with one and not the other. */
