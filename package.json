@@ -59,7 +59,7 @@
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-angular": "21.3.0",
     "@electric-sql/pglite": "0.5.8",
-    "@electric-sql/pglite-socket": "0.2.11",
+    "@electric-sql/pglite-socket": "0.3.5",
     "@nestjs/apollo": "14.3.0",
     "@nestjs/authorization": "1.0.0",
     "@nestjs/common": "12.7.6",
