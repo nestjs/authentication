@@ -2,8 +2,9 @@ import type { Duration } from './duration.interface.js';
 
 /**
  * `handoff`: lets a sign-in that ends in a browser (a magic link opened
- * from the mail) continue in a client that keeps tokens, a mobile app or a
- * CLI, the way native apps do OAuth (RFC 8252): the client starts with a
+ * from the mail, a provider's login) continue in a client that keeps
+ * tokens, a mobile app or a CLI, the way native apps do OAuth (RFC 8252):
+ * the client starts with a
  * PKCE challenge, the browser is redirected back to it with a one-time
  * code, and the client exchanges that code, with its verifier and the
  * user's second factor, for tokens. Needs `accessToken` and the `handoffs`
@@ -21,7 +22,8 @@ export interface HandoffOptions {
    * links): the redirect is what delivers the code, and any app can
    * register a custom scheme, as any local process can answer a loopback
    * address. The client's PKCE verifier covers the sign-ins it started
-   * itself, not a link someone else asked for and its owner opened.
+   * itself, not a link or a provider's login that someone else started and
+   * the user completed.
    */
   redirectUris: string[];
   /**

@@ -7,7 +7,9 @@ import type { JwtClaims } from '../interfaces/jwt.interface.js';
 import { JwtVerifier } from '../jwt/jwt-verifier.service.js';
 import type { OAuthTokens, OidcProfile, OidcProviderConfig } from '../interfaces/oidc-provider.interface.js';
 import { OidcError } from '../errors/oidc.error.js';
+import type { HandoffRequest } from '../interfaces/handoff.interface.js';
 import type { OidcTransaction, OidcClientOptions } from '../interfaces/oidc.interface.js';
+import { createBinding } from './oidc-binding.util.js';
 
 interface Endpoints {
   issuer?: string;
@@ -143,11 +145,12 @@ export class OidcClient {
    * `binding`: the state travels in URLs (access logs, history, the error
    * page of a failed callback), so it must not be what the cookie holds, or
    * whoever reads a callback URL could redeem it from any client.
+   * `handoff` goes in the binding, for a login made for a token client.
    */
-  async authorizationRequest(redirectUri: string, redirectTo?: string, ttlMs = 600_000) {
+  async authorizationRequest(redirectUri: string, redirectTo?: string, ttlMs = 600_000, handoff?: HandoffRequest) {
     const endpoints = await this.endpoints();
     const now = this.now();
-    const binding = randomToken();
+    const binding = createBinding(handoff);
     const transaction: OidcTransaction = {
       state: sha256(binding),
       provider: this.name,
