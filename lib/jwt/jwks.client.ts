@@ -40,7 +40,7 @@ function algorithmsFor(jwk: JsonWebKey): JwsAlgorithm[] {
  * ID tokens.
  *
  * - Keys are cached for `cacheTtl`; an unknown `kid` triggers a refetch
- *   (key rotation), at most once per `cooldown`.
+ *   (key rotation), at most once per `cooldown`, or joins a refresh already in flight.
  * - Concurrent refreshes share one request.
  * - A failed refresh keeps serving the previous keys. With no keys to
  *   serve, it is an outage (a plain `Error`, so a 500, never a 401 that
@@ -95,7 +95,10 @@ export class JwksClient {
     }
 
     let found = this.find(header.kid, alg);
-    if (!found && this.now() - this.attemptedAt >= this.options.cooldown) {
+    if (
+      !found &&
+      (this.inflight || this.now() - this.attemptedAt >= this.options.cooldown)
+    ) {
       await this.refresh(false);
       found = this.find(header.kid, alg);
     }

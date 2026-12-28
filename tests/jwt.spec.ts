@@ -587,6 +587,43 @@ describe('JwksClient', () => {
     expect(requests).toBe(1);
   });
 
+  it('verifies concurrent tokens with a rotated key during an in-flight refresh', async () => {
+    let clock = 0;
+    let release!: () => void;
+    let announce!: () => void;
+    const loading = new Promise<void>((resolve) => (announce = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const client = new JwksClient(uri, {
+      cooldown: 30_000,
+      now: () => clock,
+      fetch: async () => {
+        requests++;
+        if (requests === 2) {
+          announce();
+          await gate;
+        }
+        return new Response(JSON.stringify({ keys: published }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    const verifier = new JwtVerifier({ jwks: client, ...idp, now: nowMs });
+
+    await verifier.verify(sign('RS256', keys.rsa.privateKey, 'rsa-1'));
+    const rotated = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    published = [jwk(rotated.publicKey, 'rsa-2')];
+    clock = 31_000;
+
+    const token = sign('RS256', rotated.privateKey, 'rsa-2');
+    const first = verifier.verify(token);
+    await loading;
+    const second = verifier.verify(token);
+    release();
+
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+    expect(requests).toBe(2);
+  });
+
   it('keeps serving cached keys when a refresh fails', async () => {
     let clock = 0;
     const verifier = new JwtVerifier({ jwks: new JwksClient(uri, { cacheTtl: 1_000, now: () => clock }), ...idp, now: nowMs });
