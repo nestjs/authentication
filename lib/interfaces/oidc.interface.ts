@@ -1,5 +1,6 @@
 import type { CookieAttributes } from '../session/cookies.util.js';
 import type { Duration } from './duration.interface.js';
+import type { HandoffRequest } from './handoff.interface.js';
 import type { OidcProviderConfig } from './oidc-provider.interface.js';
 
 export interface OidcTransaction {
@@ -101,7 +102,7 @@ export interface OidcRedirect {
   /**
    * From `finish()`: whether the session it started still needs a second
    * factor (`mfa: 'pending'`). Send the browser to your MFA step then,
-   * instead of `url`.
+   * instead of `url`. Absent from a login started with `handoff`.
    */
   mfaRequired?: boolean;
 }
@@ -111,6 +112,12 @@ export interface OidcStartOptions {
   redirectTo?: unknown;
   /** Link the provider to the signed-in user ("connect your Google account") instead of signing in. */
   link?: boolean;
+  /**
+   * What a mobile app or CLI sent when it opened the login in the system
+   * browser: the sign-in goes back to it instead of starting a session here
+   * (see the `handoff` option). `redirectTo` is ignored.
+   */
+  handoff?: HandoffRequest;
   /** The request, outside an HTTP handler (tests). Inside one, the service reads it. */
   request?: OidcRequest;
 }

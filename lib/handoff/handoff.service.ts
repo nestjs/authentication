@@ -9,6 +9,7 @@ import { TokenService } from '../jwt/token.service.js';
 import { AuthenticationStorage } from '../storage/authentication.storage.js';
 import { TOKEN_PATTERN, randomToken, safeEqual, sha256 } from '../utils/crypto.util.js';
 import { durationOr, hasExpired } from '../utils/duration.util.js';
+import { clientRedirect } from './client-redirect.util.js';
 
 /** A PKCE code verifier (RFC 7636 §4.1): 43 to 128 unreserved characters. */
 const VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
@@ -27,10 +28,12 @@ const SPENT = new Error('HandoffService: the code was exchanged by another reque
  *
  * 1. The client makes a `code_verifier`, and starts the sign-in with its
  *    `redirectUri` and the verifier's `S256` challenge (for a magic link:
- *    `MagicLinkService.create(email, { handoff })`).
+ *    `MagicLinkService.create(email, { handoff })`; for a provider:
+ *    `OidcService.start(provider, { handoff })`).
  * 2. Once the first factor is proven, `start()` (for a magic link:
- *    `MagicLinkService.handOff()`) returns the client's `redirectUri` with
- *    a one-time `code`: send the browser there.
+ *    `MagicLinkService.handOff()`; for a provider: `OidcService.finish()`)
+ *    returns the client's `redirectUri` with a one-time `code`: send the
+ *    browser there.
  * 3. The client calls a route of yours that calls `exchange()` with the
  *    code, its verifier and the user's second factor, and gets tokens.
  *
@@ -39,8 +42,9 @@ const SPENT = new Error('HandoffService: the code was exchanged by another reque
  * catches the redirect gets no tokens.
  *
  * PKCE does not help when someone else started it: whoever asks for a link
- * to another person's address holds the verifier, and if that person opens
- * the link, the redirect URI alone decides who gets the code. So
+ * to another person's address, or gets them to open a provider's login,
+ * holds the verifier, and if that person signs in, the redirect URI alone
+ * decides who gets the code. So
  * `redirectUri` must be one of `handoff.redirectUris`, exactly, and what
  * you list matters: an `https:` link your app has claimed (universal links,
  * app links) reaches only your app, while a custom scheme can be
@@ -119,12 +123,7 @@ export class HandoffService {
       expiresAt: new Date(now + this.ttl),
     });
 
-    const url = new URL(request.redirectUri);
-    url.searchParams.set('code', code);
-    if (request.state !== undefined) {
-      url.searchParams.set('state', request.state);
-    }
-    return { redirectUri: url.toString() };
+    return { redirectUri: clientRedirect(request, { code }) };
   }
 
   /**
