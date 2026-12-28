@@ -3,18 +3,30 @@ import type { HttpAdapterHost } from '@nestjs/core';
 import type { AuthenticationError } from '../errors/authentication.error.js';
 
 type ErrorCtor = new (error: string | object) => Error;
-const loaded = new Map<string, Promise<ErrorCtor | undefined>>();
+type ErrorLoader = () => Promise<ErrorCtor | undefined>;
+const loaded = new Map<ErrorLoader, ReturnType<ErrorLoader>>();
+
+// Literal imports, so that bundlers include the peer; each in a `try`, so that they accept it missing.
+async function importWsException(): Promise<ErrorCtor | undefined> {
+  try {
+    return (await import('@nestjs/websockets')).WsException;
+  } catch {
+    return undefined;
+  }
+}
+
+async function importRpcException(): Promise<ErrorCtor | undefined> {
+  try {
+    return (await import('@nestjs/microservices')).RpcException;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Lazily loads an optional peer's exception class, once. */
-function load(pkg: '@nestjs/websockets' | '@nestjs/microservices', name: string) {
-  let pending = loaded.get(pkg);
-  if (!pending) {
-    pending = import(pkg).then(
-      (mod: Record<string, unknown>) => mod[name] as ErrorCtor,
-      () => undefined,
-    );
-    loaded.set(pkg, pending);
-  }
+function once(load: ErrorLoader): ReturnType<ErrorLoader> {
+  const pending = loaded.get(load) ?? load();
+  loaded.set(load, pending);
   return pending;
 }
 
@@ -83,14 +95,14 @@ export async function refusal(
 
   switch (context.getType<string>()) {
     case 'ws': {
-      const WsException = await load('@nestjs/websockets', 'WsException');
+      const WsException = await once(importWsException);
       if (WsException) {
         return withCause(new WsException({ status: 'error', ...payload }), cause);
       }
       break;
     }
     case 'rpc': {
-      const RpcException = await load('@nestjs/microservices', 'RpcException');
+      const RpcException = await once(importRpcException);
       if (RpcException) {
         return withCause(new RpcException(payload), cause);
       }
