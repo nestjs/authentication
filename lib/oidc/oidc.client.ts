@@ -373,7 +373,12 @@ export class OidcClient {
       throw new OidcError(`${name} answered ${response.status}`, 'verification');
     }
 
-    return response.json();
+    try {
+      return await response.json();
+    } catch {
+      // A 200 that is not JSON (a proxy's maintenance page), or a connection lost while the body was read.
+      throw new OidcError(`${name} sent a response that could not be read as JSON`, 'unavailable');
+    }
   }
 
   private request(url: string, init: RequestInit) {

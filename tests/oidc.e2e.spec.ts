@@ -865,10 +865,12 @@ describe('OidcClient: what it refuses from a provider', () => {
     userinfo?: Record<string, unknown>;
     /** Paths that answer with this status, or fail as a network error would. */
     fail?: Record<string, number | 'network'>;
+    /** Paths that answer with this response instead. */
+    respond?: Record<string, () => Response>;
   }
 
   /** A provider behind a stub `fetch`, and the client that talks to it. */
-  function provider({ document = {}, token = {}, claims = {}, userinfo = {}, fail = {} }: Behaviour = {}) {
+  function provider({ document = {}, token = {}, claims = {}, userinfo = {}, fail = {}, respond = {} }: Behaviour = {}) {
     let nonce = '';
     const fetch = (async (input: string | URL) => {
       const { pathname } = new URL(String(input));
@@ -878,6 +880,9 @@ describe('OidcClient: what it refuses from a provider', () => {
       }
       if (failure !== undefined) {
         return Response.json({}, { status: failure });
+      }
+      if (respond[pathname]) {
+        return respond[pathname]();
       }
 
       switch (pathname) {
@@ -1045,6 +1050,32 @@ describe('OidcClient: what it refuses from a provider', () => {
       kind: 'unavailable',
       message: `JWKS ${ISSUER}/jwks is unavailable: it answered 503`,
     });
+  });
+
+  it('answers a userinfo response it cannot read as an outage (502), not a server error', async () => {
+    const bodies: Record<string, () => Response> = {
+      'a maintenance page': () => new Response('<html>Back soon</html>', { headers: { 'content-type': 'text/html' } }),
+      'a connection lost mid-body': () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"sub":'));
+              controller.error(new TypeError('terminated'));
+            },
+          }),
+        ),
+    };
+
+    for (const [name, body] of Object.entries(bodies)) {
+      const unreadable = provider({
+        document: { userinfo_endpoint: `${ISSUER}/userinfo` },
+        respond: { '/userinfo': body },
+      });
+      expect(await refusal(unreadable.callback()), name).toEqual({
+        kind: 'unavailable',
+        message: 'userinfo endpoint sent a response that could not be read as JSON',
+      });
+    }
   });
 
   it('checks its configuration when it is created', () => {
