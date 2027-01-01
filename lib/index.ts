@@ -17,6 +17,7 @@ export { WsAuthenticator } from './services/index.js';
 
 // Writing a credential provider
 export { AuthenticationProvider } from './providers/index.js';
+export type { ProviderClass } from './providers/index.js';
 
 // API keys
 export { ApiKeyProvider } from './providers/index.js';
