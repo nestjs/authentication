@@ -11,6 +11,7 @@ import {
   SessionService,
   SignInService,
   TokenService,
+  type AuthenticationEvent,
   type PasskeyOptions,
   type PasskeyRegistrationResponse,
 } from '../lib/index.js';
@@ -26,17 +27,27 @@ import {
 function setup(passkey: Partial<PasskeyOptions> = {}) {
   let clock = 1_700_000_000_000;
   const store = new InMemoryPasskeyStore();
-  const service = new PasskeyService(storageWith({ passkeys: store }), {
-    passkey: {
-      rpId: RP_ID,
-      rpName: 'App',
-      origins: [ORIGIN],
-      // These run outside HTTP; the browser binding has its own tests in passkeys.integration.spec.ts.
-      bindToBrowser: false,
-      now: () => clock,
-      ...passkey,
+  const events = new AuthenticationEvents();
+  const seen: AuthenticationEvent[] = [];
+  events.events$.subscribe((event) => seen.push(event));
+  const service = new PasskeyService(
+    storageWith({ passkeys: store }),
+    {
+      passkey: {
+        rpId: RP_ID,
+        rpName: 'App',
+        origins: [ORIGIN],
+        // These run outside HTTP; the browser binding has its own tests in passkeys.integration.spec.ts.
+        bindToBrowser: false,
+        now: () => clock,
+        ...passkey,
+      },
     },
-  });
+    undefined,
+    undefined,
+    undefined,
+    events,
+  );
   const user = { id: 'user-1', name: 'ada@example.com' };
   // The handle is random: the one the service made at registration.
   let handle = '';
@@ -52,6 +63,7 @@ function setup(passkey: Partial<PasskeyOptions> = {}) {
   return {
     service,
     store,
+    seen,
     user,
     handle: () => handle,
     enroll,
@@ -547,6 +559,36 @@ describe('PasskeyService', () => {
     expect(await service.removePasskey('user-2', record.id)).toBe(false);
     expect(await service.removePasskey(user.id, record.id)).toBe(true);
     expect(await service.listPasskeys(user.id)).toEqual([]);
+  });
+
+  it('publishes an event for a passkey added and one removed, and none when nothing changed', async () => {
+    const { service, seen, user, enroll } = setup();
+    const authenticator = new Authenticator('ES256');
+    const { id: credentialId } = await enroll(authenticator);
+    expect(seen).toEqual([
+      { type: 'passkey-added', userId: user.id, credentialId },
+    ]);
+
+    // Refused: the passkey is registered already.
+    seen.length = 0;
+    expect(await reason(enroll(authenticator))).toBe('credential');
+    // Another user's passkey, and one that does not exist.
+    await service.removePasskey('user-2', credentialId);
+    await service.removePasskey(user.id, 'unknown');
+    expect(seen).toEqual([]);
+
+    await service.removePasskey(user.id, credentialId);
+    await service.removePasskey(user.id, credentialId);
+    expect(seen).toEqual([
+      { type: 'passkey-removed', userId: user.id, credentialId },
+    ]);
+  });
+
+  it('publishes no event for a passkey the store did not save', async () => {
+    const { store, seen, enroll } = setup();
+    store.savePasskey = () => Promise.reject(new Error('down'));
+    await expect(enroll(new Authenticator('ES256'))).rejects.toThrow('down');
+    expect(seen).toEqual([]);
   });
 
   it('refuses another user’s passkey when a userId is given', async () => {

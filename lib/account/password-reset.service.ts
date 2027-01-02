@@ -45,8 +45,10 @@ import { PasswordResetHandler } from './password-reset.handler.js';
  *   hash, invalidates the user's other reset links, and ends every session
  *   and refresh-token family of the user (whoever knew the old password is
  *   signed out). It also marks the address verified when email
- *   verification is configured: the link proved it. API keys live in your
- *   own table: revoke those yourself, on the `password-reset` event.
+ *   verification is configured: the link proved it. Passkeys stay, the
+ *   owner's along with any that someone else added, and API keys live in
+ *   your own table: review or revoke those yourself, on the
+ *   `password-reset` event.
  *
  * Point the link at a page that asks for the new password and POSTs it with
  * the token: mail scanners and link previews follow GET links.
