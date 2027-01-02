@@ -99,7 +99,8 @@ export interface AuthenticationPasswordResetRequestedEvent {
 
 /**
  * A reset link set a new password. Every session and refresh-token family
- * of the user was ended, and the address counts as verified.
+ * of the user was ended, and the address counts as verified. Passkeys and
+ * API keys still work: review or remove them here.
  */
 export interface AuthenticationPasswordResetEvent {
   type: 'password-reset';
@@ -154,6 +155,27 @@ export interface AuthenticationMagicLinkRefusedEvent {
   reason: 'not-this-browser' | 'unknown' | 'expired' | 'refused' | 'code' | 'locked';
   /** The address the link was sent to, once the link or code was looked up (`expired`, `refused`, `code`, `locked`). */
   email?: string;
+}
+
+/**
+ * A passkey was registered (`PasskeyService.verifyRegistration()`): one more
+ * way into the account. Tell its owner, who may not be the one who added it.
+ */
+export interface AuthenticationPasskeyAddedEvent {
+  type: 'passkey-added';
+  userId: string;
+  /** The passkey's id, as `PasskeyService.listPasskeys()` returns it. */
+  credentialId: string;
+}
+
+/**
+ * One of the user's passkeys was removed (`PasskeyService.removePasskey()`).
+ * Sessions it signed in go on until they are revoked.
+ */
+export interface AuthenticationPasskeyRemovedEvent {
+  type: 'passkey-removed';
+  userId: string;
+  credentialId: string;
 }
 
 /**
@@ -216,6 +238,8 @@ export type AuthenticationEvent =
   | AuthenticationPasswordResetRefusedEvent
   | AuthenticationEmailVerifiedEvent
   | AuthenticationMagicLinkRefusedEvent
+  | AuthenticationPasskeyAddedEvent
+  | AuthenticationPasskeyRemovedEvent
   | AuthenticationPasskeyRefusedEvent
   | AuthenticationHandoffRefusedEvent
   | AuthenticationSessionTouchFailedEvent;

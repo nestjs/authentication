@@ -253,6 +253,11 @@ export class PasskeyService {
       createdAt: new Date(this.now()),
     };
     await this.storage.passkeys.savePasskey(record);
+    this.events.emit({
+      type: 'passkey-added',
+      userId,
+      credentialId: record.id,
+    });
     return record;
   }
 
@@ -394,8 +399,12 @@ export class PasskeyService {
   }
 
   /** Removes one of the user's passkeys; `false` if they have none by that id. */
-  removePasskey(userId: string, id: string): Promise<boolean> {
-    return this.storage.passkeys.deletePasskey(id, userId);
+  async removePasskey(userId: string, id: string): Promise<boolean> {
+    const removed = await this.storage.passkeys.deletePasskey(id, userId);
+    if (removed) {
+      this.events.emit({ type: 'passkey-removed', userId, credentialId: id });
+    }
+    return removed;
   }
 
   private async assert(

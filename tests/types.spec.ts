@@ -222,6 +222,9 @@ export const passkeyOptions: AuthenticationModuleOptions = {
 };
 // @ts-expect-error `rpName` is required
 export const noRpName: AuthenticationModuleOptions = { passkey: { rpId: 'example.com', origins: [] } };
+export const passkeyAdded: AuthenticationEvent = { type: 'passkey-added', userId: 'u1', credentialId: 'c1' };
+// @ts-expect-error which passkey it was
+export const passkeyRemoved: AuthenticationEvent = { type: 'passkey-removed', userId: 'u1' };
 export const passkeyRefused: AuthenticationEvent = { type: 'passkey-refused', reason: 'browser' };
 // @ts-expect-error a PasskeyFailure
 export const badReason: AuthenticationEvent = { type: 'passkey-refused', reason: 'nope' };
